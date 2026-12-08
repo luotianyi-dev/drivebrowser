@@ -1,0 +1,70 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"drivebrowser/internal/browser"
+	"drivebrowser/internal/config"
+	"drivebrowser/internal/gdrive"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+		slog.Error("Drivebrowser stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	cfg, err := config.Load(args, os.Stdout)
+	if err != nil {
+		return err
+	}
+	credentials, err := cfg.Credentials()
+	if err != nil {
+		return err
+	}
+	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	drive, err := gdrive.New(startup, credentials, cfg.ImpersonateUser, cfg.RootFolderID)
+	cancel()
+	clear(credentials)
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{
+		Handler:           browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	shutdown := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(deadline); err != nil {
+			shutdown <- server.Close()
+			return
+		}
+		shutdown <- nil
+	}()
+	slog.Info("Drivebrowser listening", "address", listener.Addr())
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return <-shutdown
+}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · {{.SiteName}}</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/search.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell"><a class="brand" href="/_/">{{.SiteName}}</a></div>
+  </header>
+  <main class="shell">
+    {{if gt (len .Breadcrumbs) 1}}
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol>
+        {{range .Breadcrumbs}}
+          <li>{{if .Current}}<span aria-current="page">{{.Name}}</span>{{else}}<a href="{{.Href}}">{{.Name}}</a>{{end}}</li>
+        {{end}}
+      </ol>
+    </nav>
+    {{end}}
+    <div class="directory-heading">
+      <h1>{{.Title}}</h1>
+      {{if .Entries}}
+      <label class="search" data-search hidden>
+        <span class="visually-hidden">Search this folder</span>
+        <input type="search" placeholder="Search this folder" autocomplete="off">
+      </label>
+      {{end}}
+    </div>
+    {{if .Entries}}
+    <div class="directory">
+      <table aria-label="Folder contents">
+        <thead>
+          <tr>
+            <th scope="col" aria-sort="{{.Ordering.NameSort}}"><a href="{{.Ordering.NameLink}}">Name</a></th>
+            <th scope="col" aria-sort="{{.Ordering.SizeSort}}"><a href="{{.Ordering.SizeLink}}">Size</a></th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Entries}}
+          <tr data-entry>
+            <td>
+              <a class="item" href="{{.Href}}">
+                <span class="item-icon {{.Type}}" aria-hidden="true"></span>
+                {{if eq .Type "folder"}}<span class="visually-hidden">Folder:</span>{{end}}
+                <span data-name>{{.Name}}</span>
+              </a>
+            </td>
+            <td>{{size .Size}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      <p class="empty" data-no-results role="status" hidden>No names match your search.</p>
+    </div>
+    {{else}}
+    <p class="directory empty">This folder is empty.</p>
+    {{end}}
+  </main>
+</body>
+</html>

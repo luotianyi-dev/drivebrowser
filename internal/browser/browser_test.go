@@ -1,0 +1,424 @@
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"drivebrowser/internal/gdrive"
+	"google.golang.org/api/googleapi"
+)
+
+type fakeDrive struct {
+	children map[string][]gdrive.Item
+	transfer func(context.Context, string, string) (*http.Response, error)
+}
+
+func (d *fakeDrive) Root() gdrive.Item {
+	return object("root", "Team Drive", gdrive.FolderMIME)
+}
+
+func (d *fakeDrive) Children(_ context.Context, parent, name string) ([]gdrive.Item, error) {
+	var result []gdrive.Item
+	for _, item := range d.children[parent] {
+		if name == "" || item.Name == name {
+			result = append(result, item)
+		}
+	}
+	return result, nil
+}
+
+func (d *fakeDrive) Download(ctx context.Context, id, byteRange string) (*http.Response, error) {
+	return d.transfer(ctx, id, byteRange)
+}
+
+func (d *fakeDrive) Export(ctx context.Context, id, format string) (*http.Response, error) {
+	return d.transfer(ctx, id, format)
+}
+
+func object(id, name, mimeType string) gdrive.Item {
+	return gdrive.Item{ID: id, Name: name, MIMEType: mimeType, ModifiedTime: time.Unix(123, 456789000)}
+}
+
+func fixture() *fakeDrive {
+	restricted := object("restricted", "restricted", "text/plain")
+	restricted.Capabilities.CanDownload = new(false)
+	zero := object("zero", "zero", "text/plain")
+	zero.Size = new(int64(0))
+	return &fakeDrive{children: map[string][]gdrive.Item{
+		"root": {
+			object("folder", "public space", gdrive.FolderMIME),
+			object("empty", "empty", gdrive.FolderMIME),
+			object("masked", "masked", gdrive.FolderMIME),
+			object("private", "private", gdrive.FolderMIME),
+			object("duplicate1", "duplicate", "text/plain"),
+			object("duplicate2", "duplicate", gdrive.FolderMIME),
+			object("shortcut", "shortcut", "application/vnd.google-apps.shortcut"),
+			object("form", "form", "application/vnd.google-apps.form"),
+			object("docs", "My résumé", "application/vnd.google-apps.document"),
+			object("sheets", "Table.XLSX", "application/vnd.google-apps.spreadsheet"),
+			object("slides", "Slides", "application/vnd.google-apps.presentation"),
+			object("masked-file", "hidden.tmp", "text/plain"),
+			restricted,
+			zero,
+		},
+		"folder": {
+			object("slash", "a/b", "text/plain"),
+			object("pct", "A%20 report.txt", "text/plain"),
+			object("inner", "nested", gdrive.FolderMIME),
+		},
+		"masked":  {object("child", "visible", "text/plain")},
+		"private": {object("child", "hidden", "text/plain")},
+	}}
+}
+
+func request(h http.Handler, target, accept string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, "http://internal.test"+target, nil)
+	if accept != "" {
+		r.Header.Set("Accept", accept)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestSiteNameInHTML(t *testing.T) {
+	h := New(fixture(), "Library <Archive> & Files", nil, nil, true)
+	for _, page := range []struct {
+		path, title string
+		status      int
+	}{
+		{"/_/", "Team Drive", http.StatusOK},
+		{"/_/missing", "Not Found", http.StatusNotFound},
+	} {
+		w := request(h, page.path, "")
+		const escapedName = "Library &lt;Archive&gt; &amp; Files"
+		if w.Code != page.status || !strings.Contains(w.Body.String(), "<title>"+page.title+" · "+escapedName+"</title>") ||
+			!strings.Contains(w.Body.String(), `<a class="brand" href="/_/">`+escapedName+"</a>") {
+			t.Errorf("Unexpected site name on %s: HTTP %d, %s", page.path, w.Code, w.Body)
+		}
+	}
+}
+
+func TestRoutesAndVisibility(t *testing.T) {
+	d := fixture()
+	d.transfer = func(_ context.Context, id, _ string) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(id))}, nil
+	}
+	h := New(d, "Drivebrowser", []string{"masked", "**/*.tmp"}, []string{"private"}, true)
+	for _, tc := range []struct {
+		path   string
+		status int
+		value  string
+	}{
+		{"/?q=1", 307, "/_/?q=1"},
+		{"/_", 307, "/_/"},
+		{"/_/public%20space?sort=size", 307, "/_/public%20space/?sort=size"},
+		{"/_/public%20space/A%2520%20report.txt/?q=%2F", 307, "/_/public%20space/A%2520%20report.txt?q=%2F"},
+		{"/_/public%20space/A%2520%20report.txt", 200, "pct"},
+		{"/_/public%20space/a%2Fb", 200, "slash"},
+		{"/_/public%20space/nested/", 200, "This folder is empty."},
+		{"/_/masked/", 200, "visible"},
+		{"/_/hidden.tmp", 200, "masked-file"},
+		{"/_/duplicate/", 409, "same name"},
+		{"/_/public%20space/%2e%2e/", 404, ""},
+		{"/_/./", 404, ""},
+		{"/_/public%20space//nested/", 404, ""},
+		{"/_/private", 404, ""},
+		{"/_/private/hidden", 404, ""},
+		{"/_/restricted", 404, ""},
+		{"/_/shortcut", 404, ""},
+		{"/_/form", 404, ""},
+	} {
+		w := request(h, tc.path, "")
+		got := w.Body.String()
+		if tc.status == 307 {
+			got = w.Header().Get("Location")
+			if got != tc.value {
+				t.Errorf("%s redirected to %q, want %q", tc.path, got, tc.value)
+			}
+		}
+		if w.Code != tc.status || !strings.Contains(got, tc.value) {
+			t.Errorf("%s returned %d, want %d with %q", tc.path, w.Code, tc.status, tc.value)
+		}
+	}
+	root := request(h, "/_/", "").Body.String()
+	for _, hidden := range []string{"masked", "private", "hidden.tmp", "restricted", "shortcut", "form"} {
+		if strings.Contains(root, "data-name>"+hidden+"<") {
+			t.Errorf("HTML exposed %q", hidden)
+		}
+	}
+	if !strings.Contains(root, `href="?sort=name&amp;order=desc"`) || strings.Contains(root, "#ZgotmplZ") ||
+		!strings.Contains(root, "<td>0 B</td>") || !strings.Contains(root, "<td>—</td>") {
+		t.Fatal("HTML did not render sort links and file sizes")
+	}
+	withDisabledExport := New(d, "Drivebrowser", nil, []string{"private/**"}, false)
+	if w := request(withDisabledExport, "/_/My%20r%C3%A9sum%C3%A9", listingType); w.Code != 404 {
+		t.Errorf("Disabled export returned %d", w.Code)
+	}
+	if w := request(withDisabledExport, "/_/private/", ""); w.Code != 404 {
+		t.Errorf("Trailing recursive rule returned %d for the directory itself", w.Code)
+	}
+	if w := request(withDisabledExport, "/_/", listingType); strings.Contains(w.Body.String(), "google-docs") || !strings.Contains(w.Body.String(), `"name":"zero"`) {
+		t.Errorf("Unexpected listing with Office exports disabled: %s", w.Body.String())
+	}
+}
+
+func TestDirectoryJSONAndSchema(t *testing.T) {
+	h := New(fixture(), "Drivebrowser", nil, nil, true)
+	r := httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/?sort=size&order=desc", nil)
+	r.Header.Set("Accept", listingType)
+	r.Header.Set("Forwarded", `for="quoted,element;here";proto=HTTPS;host="drive.example.test:9443", host=ignored.test`)
+	r.Header.Set("X-Forwarded-Proto", "http, https")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	origin := "https://drive.example.test:9443"
+	schemaURL := origin + schemaPath
+	if w.Code != 200 || w.Header().Get("Content-Type") != listingType ||
+		w.Header().Get("Link") != "<"+schemaURL+`>; rel="describedby"` ||
+		w.Header().Get("Vary") != "Accept, Forwarded, X-Forwarded-Proto" {
+		t.Fatalf("Unexpected JSON response: %d, %v", w.Code, w.Header())
+	}
+	var response map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || len(response) != 2 || string(response["$schema"]) != `"`+schemaURL+`"` {
+		t.Fatalf("Unexpected JSON envelope: %s, %v", w.Body, err)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(response["entries"], &entries); err != nil || len(entries) != 3 {
+		t.Fatalf("Unexpected entries: %s, %v", response["entries"], err)
+	}
+	for i, expected := range []struct{ name, path, suffix, kind string }{
+		{"a/b", "/public space/a/b", "a%2Fb", "file"},
+		{"A%20 report.txt", "/public space/A%20 report.txt", "A%2520%20report.txt", "file"},
+		{"nested", "/public space/nested/", "nested/", "folder"},
+	} {
+		entry := entries[i]
+		if len(entry) != 6 || entry["type"] != expected.kind || entry["name"] != expected.name ||
+			entry["path"] != expected.path || entry["url"] != origin+"/_/public%20space/"+expected.suffix ||
+			entry["size"] != nil || entry["modifiedAt"] != float64(123) {
+			t.Errorf("Unexpected entry %d: %v", i, entry)
+		}
+	}
+	w = request(h, "/_/empty/", listingType)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"entries":[]`) || !strings.Contains(w.Body.String(), `"$schema":"http://internal.test/schema/fs-content"`) {
+		t.Errorf("Unexpected empty directory: %d %s", w.Code, w.Body)
+	}
+	w = request(h, schemaPath, "")
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/schema+json" || !json.Valid(w.Body.Bytes()) || !strings.Contains(w.Body.String(), "https://json-schema.org/draft/2020-12/schema") {
+		t.Errorf("Unexpected schema: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestOriginFallback(t *testing.T) {
+	for _, tc := range []struct{ forwarded, proto, target, want string }{
+		{`host="[2001:db8::1]:8443"`, "https,http", "http://original.test", "https://[2001:db8::1]:8443"},
+		{`proto=ftp;host="proxy.test:443"`, "https", "http://original.test", "https://proxy.test:443"},
+		{`proto=http;host="user@proxy.test"`, "https", "https://original.test:8090", "http://original.test:8090"},
+		{`for=none,proto=https;host=ignored.test`, "ftp, https", "http://original.test", "http://original.test"},
+		{`host="proxy.test/path"`, "", "https://original.test", "https://original.test"},
+		{`host="proxy.test\:443";proto="https"`, "", "http://original.test", "https://proxy.test:443"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		r.Header.Set("Forwarded", tc.forwarded)
+		r.Header.Set("X-Forwarded-Proto", tc.proto)
+		if got := requestOrigin(r); got != tc.want {
+			t.Errorf("Origin for %q was %q, want %q", tc.forwarded, got, tc.want)
+		}
+	}
+}
+
+func TestAcceptPreferences(t *testing.T) {
+	for _, tc := range []struct {
+		header []string
+		want   string
+	}{
+		{nil, htmlType},
+		{[]string{"*/*"}, htmlType},
+		{[]string{"*/*;q=0"}, ""},
+		{[]string{"image/png"}, ""},
+		{[]string{listingType}, listingType},
+		{[]string{"text/html;q=0.9, " + listingType + ";q=0.8"}, htmlType},
+		{[]string{"text/html;q=0, */*;q=1"}, listingType},
+		{[]string{listingType + ";q=0, application/*, text/*;q=0"}, ""},
+		{[]string{listingType, "text/html"}, listingType},
+		{[]string{"text/html, " + listingType}, htmlType},
+		{[]string{"application/*;q=0.7, text/*;q=0.7"}, htmlType},
+		{[]string{"*/*, " + listingType}, listingType},
+		{[]string{`text/html;charset="utf-8";q=0.2, text/html;q=1, application/*;q=0.5`}, listingType},
+		{[]string{`text/html;charset="iso-8859-1", application/*;q=0.2`}, listingType},
+	} {
+		if got := negotiate(tc.header); got != tc.want {
+			t.Errorf("Accept %v got %q, want %q", tc.header, got, tc.want)
+		}
+	}
+	w := request(New(fixture(), "Drivebrowser", nil, nil, true), "/_/", "image/png")
+	if w.Code != 406 || w.Header().Get("Vary") != "Accept, Forwarded, X-Forwarded-Proto" {
+		t.Errorf("Unacceptable representation returned %d, %v", w.Code, w.Header())
+	}
+}
+
+func TestDirectoryOrdering(t *testing.T) {
+	entries := []entry{
+		{Type: "file", Name: "file10", Size: new(int64(10))},
+		{Type: "folder", Name: "folder10"},
+		{Type: "google-docs", Name: "file1", Size: new(int64(10))},
+		{Type: "file", Name: "file2", Size: new(int64(2))},
+		{Type: "folder", Name: "folder2"},
+		{Type: "file", Name: "unknown"},
+		{Type: "file", Name: "zero", Size: new(int64(0))},
+	}
+	for _, tc := range []struct {
+		order ordering
+		want  []string
+	}{
+		{ordering{"name", false}, []string{"folder2", "folder10", "file1", "file2", "file10", "unknown", "zero"}},
+		{ordering{"name", true}, []string{"folder10", "folder2", "zero", "unknown", "file10", "file2", "file1"}},
+		{ordering{"size", false}, []string{"folder2", "folder10", "zero", "file2", "file1", "file10", "unknown"}},
+		{ordering{"size", true}, []string{"folder2", "folder10", "file1", "file10", "file2", "zero", "unknown"}},
+	} {
+		ordered := slices.Clone(entries)
+		tc.order.sort(ordered)
+		var names []string
+		for _, entry := range ordered {
+			names = append(names, entry.Name)
+		}
+		if !slices.Equal(names, tc.want) {
+			t.Errorf("%+v returned %v, want %v", tc.order, names, tc.want)
+		}
+	}
+}
+
+func TestDownloadAndExportResponses(t *testing.T) {
+	d := fixture()
+	for _, tc := range []struct {
+		path, id, arg, filename string
+		status                  int
+	}{
+		{"zero", "zero", "bytes=2-4", "zero", 206},
+		{"zero", "zero", "bytes=100-", "", 416},
+		{"My%20r%C3%A9sum%C3%A9", "docs", officeTypes["application/vnd.google-apps.document"].format, "My résumé.docx", 200},
+		{"Table.XLSX", "sheets", officeTypes["application/vnd.google-apps.spreadsheet"].format, "Table.XLSX", 200},
+		{"Slides", "slides", officeTypes["application/vnd.google-apps.presentation"].format, "Slides.pptx", 200},
+	} {
+		d.transfer = func(_ context.Context, id, arg string) (*http.Response, error) {
+			if id != tc.id || arg != tc.arg {
+				t.Errorf("Unexpected transfer: %q %q", id, arg)
+			}
+			header := http.Header{"Content-Length": {"3"}}
+			if tc.status == 416 {
+				return nil, &googleapi.Error{Code: 416, Header: http.Header{"Content-Range": {"bytes */9"}}}
+			}
+			if tc.status == 206 {
+				header.Set("Content-Range", "bytes 2-4/9")
+				header.Set("Accept-Ranges", "bytes")
+			}
+			return &http.Response{StatusCode: tc.status, Header: header, Body: io.NopCloser(strings.NewReader("abc"))}, nil
+		}
+		r := httptest.NewRequest(http.MethodGet, "/_/"+tc.path, nil)
+		r.Header.Set("Accept", listingType)
+		r.Header.Set("Range", "bytes=2-4")
+		if tc.status == 416 {
+			r.Header.Set("Range", tc.arg)
+		}
+		w := httptest.NewRecorder()
+		New(d, "Drivebrowser", nil, nil, true).ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("%s returned %d, want %d", tc.path, w.Code, tc.status)
+		}
+		if tc.status == 416 {
+			if got := w.Header().Get("Content-Range"); got != "bytes */9" {
+				t.Errorf("Incorrect unsatisfied range: %q", got)
+			}
+			continue
+		}
+		kind, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
+		if err != nil || kind != "attachment" || params["filename"] != tc.filename || w.Body.String() != "abc" || w.Header().Get("Content-Length") != "3" {
+			t.Errorf("Incorrect download: %v, %s", w.Header(), w.Body)
+		}
+		if tc.status == 206 && (w.Header().Get("Accept-Ranges") != "bytes" || w.Header().Get("Content-Range") != "bytes 2-4/9") {
+			t.Errorf("Partial content lost range headers: %v", w.Header())
+		}
+	}
+	d.transfer = func(context.Context, string, string) (*http.Response, error) {
+		return nil, errors.New("MOCK_UPSTREAM_PAYLOAD")
+	}
+	w := request(New(d, "Drivebrowser", nil, nil, true), "/_/Slides", "")
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "could not export") || strings.Contains(w.Body.String(), "MOCK_UPSTREAM_PAYLOAD") {
+		t.Errorf("Unexpected upstream error response: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestDownloadStreamsAndClosesOnCancellation(t *testing.T) {
+	const payloadSize = 8 * 1024 * 1024
+	for _, cancelEarly := range []bool{false, true} {
+		d := fixture()
+		ctx, cancel := context.WithCancel(t.Context())
+		body := &streamBody{remaining: payloadSize}
+		defer cancel()
+		d.transfer = func(requestContext context.Context, _, _ string) (*http.Response, error) {
+			if requestContext != ctx {
+				t.Fatal("Download did not propagate the request context")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+		}
+		w := &streamWriter{
+			header: make(http.Header),
+			write: func(data []byte) (int, error) {
+				if body.remaining == 0 && len(data) == payloadSize {
+					t.Fatal("Handler buffered the complete transfer before writing")
+				}
+				if cancelEarly {
+					cancel()
+					return 0, io.ErrClosedPipe
+				}
+				return len(data), nil
+			},
+		}
+		New(d, "Drivebrowser", nil, nil, true).ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/_/zero", nil))
+		if !body.closed || body.largestRead > 64*1024 || w.status != http.StatusOK ||
+			(cancelEarly && body.remaining < payloadSize-64*1024) ||
+			(!cancelEarly && body.remaining != 0) {
+			t.Errorf("Unexpected transfer with early cancellation=%t: %+v, HTTP %d", cancelEarly, body, w.status)
+		}
+	}
+}
+
+type streamBody struct {
+	remaining   int
+	largestRead int
+	closed      bool
+}
+
+func (b *streamBody) Read(buffer []byte) (int, error) {
+	if b.remaining == 0 {
+		return 0, io.EOF
+	}
+	count := min(len(buffer), b.remaining)
+	b.remaining -= count
+	b.largestRead = max(b.largestRead, count)
+	clear(buffer[:count])
+	return count, nil
+}
+
+func (b *streamBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+type streamWriter struct {
+	header http.Header
+	status int
+	write  func([]byte) (int, error)
+}
+
+func (w *streamWriter) Header() http.Header            { return w.header }
+func (w *streamWriter) WriteHeader(status int)         { w.status = status }
+func (w *streamWriter) Write(data []byte) (int, error) { return w.write(data) }

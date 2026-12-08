@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Drivebrowser directory listing",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "entries"],
+  "properties": {
+    "$schema": { "$ref": "#/$defs/absoluteURL" },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "name", "size", "modifiedAt", "path", "url"],
+        "properties": {
+          "type": { "enum": ["file", "folder", "google-docs", "google-sheets", "google-slides"] },
+          "name": { "type": "string" },
+          "size": { "type": ["integer", "null"], "minimum": 0 },
+          "modifiedAt": { "type": "integer" },
+          "path": { "type": "string", "pattern": "^/" },
+          "url": { "$ref": "#/$defs/absoluteURL" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "absoluteURL": { "type": "string", "format": "uri", "pattern": "^https?://[^/?#]+" }
+  }
+}

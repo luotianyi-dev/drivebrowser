@@ -1,0 +1,95 @@
+# drivebrowser
+
+drivebrowser 可以将指定的 Google Drive 文件夹发布为只读 Web 目录。它提供以下功能：
+
+- 服务端渲染的 HTML 浏览/下载页面，不依赖浏览器渲染页面
+- JSON 格式的 REST API 
+- 流式文件下载（支持断点续传）
+- 下载时将 Google Docs、Sheets、Slides 自动导出为 Office 文档
+
+## 准备工作
+
+在运行 drivebrowser 之前，你需要准备以下信息：
+
+1. **Service Account 凭据** —
+   请在 Google Cloud 控制台创建 Service Account，并保存 JSON 格式的凭据。可以将需要公开的目录共享给该 Service Account；或者使用 `impersonate_user` 模式模拟用户。
+2. **目标文件夹 ID（`root_folder_id`）** —
+   在 Google Drive 网页端打开目标文件夹，地址栏中 `/folders/` 后面的字符串即为文件夹 ID。
+3. **模拟用户 (`impersonate_user`)** —
+   如果使用 `impersonate_user`，请在 Google Workspace 对 Service Account 授予「全网域权限」，并授权 `https://www.googleapis.com/auth/drive.readonly` 权限。
+
+## 配置说明
+
+drivebrowser 默认读取当前工作目录下的 `drivebrowser.toml`，也可以通过 `--config` 参数或 `DRIVEBROWSER_CONFIG` 环境变量指定配置文件路径。
+
+配置示例（`drivebrowser.toml`）：
+
+```toml
+service_account_file = "/absolute/path/to/service-account.json"
+root_folder_id = "YOUR_FOLDER_ID"
+listen = "127.0.0.1:8080"
+site_name = "drivebrowser"
+google_export = "office"
+mask = ["**/*.tmp"]
+disallow = ["private/**"]
+```
+
+### 配置项一览
+
+配置优先级从高到低依次为：**命令行参数 > 环境变量 > TOML 配置文件 > 默认值**。
+
+| TOML 字段 | 环境变量 | 命令行参数 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `service_account_file` | `DRIVEBROWSER_SERVICE_ACCOUNT_FILE` | `--service-account-file` | 无 | Service Account JSON 文件路径，与 `service_account_base64` 互斥 |
+| `service_account_base64` | `DRIVEBROWSER_SERVICE_ACCOUNT_BASE64` | 无 | 无 | Base64 编码的 Service Account JSON 内容，与 `service_account_file` 互斥 |
+| `root_folder_id` | `DRIVEBROWSER_ROOT_FOLDER_ID` | `--root-folder-id` | 无（必填） | 展示根目录的 Google Drive 文件夹 ID |
+| `impersonate_user` | `DRIVEBROWSER_IMPERSONATE_USER` | `--impersonate-user` | 无 | 模拟用户的邮箱 |
+| `listen` | `DRIVEBROWSER_LISTEN` | `--listen` | `127.0.0.1:8080` | HTTP 监听地址 |
+| `site_name` | `DRIVEBROWSER_SITE_NAME` | 无 | `drivebrowser` | 网站名称 |
+| `google_export` | `DRIVEBROWSER_GOOGLE_EXPORT` | `--google-export` | `office` | Google 原生文档导出模式：`office`或 `disabled` |
+| `mask` | `DRIVEBROWSER_MASK` | `--mask` | 空 | 隐藏的配路径（glob 格式） |
+| `disallow` | `DRIVEBROWSER_DISALLOW` | `--disallow` | 空 | 禁止访问的路径（glob格式） |
+
+注：
+1. `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。
+2. `--mask` 匹配的文件（夹）将不展示在目录列表中，但依然可通过 URL 下载。
+3. `--disallow` 匹配的文件（夹）既不展示在目录列表中，也会被禁止下载（返回 404）。
+
+## 运行方式
+### 直接运行
+准备好 `drivebrowser.toml` 后，在终端执行：
+```sh
+./drivebrowser
+```
+或者显式指定配置文件路径：
+```sh
+./drivebrowser --config /path/to/drivebrowser.toml
+```
+启动后在浏览器中打开 [http://127.0.0.1:8080/_/](http://127.0.0.1:8080/_/) 即可浏览目录。
+
+如需查看所有命令行参数，可运行 `./drivebrowser --help`。
+
+### 使用 systemd
+仓库中已提供参考服务文件 [systemd/drivebrowser.service](systemd/drivebrowser.service)。根据实际部署环境调整其中的二进制路径、配置文件路径与运行用户后，即可交由 systemd 托管运行。
+
+### 自行构建
+构建 drivebrowser 需要 **Go 1.26 或更高版本**。
+```sh
+go build -o drivebrowser .
+go test ./...
+```
+
+## JSON 目录接口
+drivebrowser 提供了 REST JSON API。向任意目录路径发送包含特定 `Accept` 请求头的请求即可获取 JSON 格式的目录列表：
+
+```sh
+curl -H \
+'Accept: application/prs.drivebrowser-fs-content+json' \
+http://127.0.0.1:8080/_/
+```
+
+对应的 JSON Schema 可通过 `/schema/fs-content` 端点获取。
+
+## 反向代理与安全提示
+- **访问控制**：drivebrowser 不内置任何应用层认证功能。在向其他用户公开服务前，请务必通过反向代理配置认证与访问控制，或仅在受信任网络中监听。
+- **反向代理请求头**：程序会识别 `Forwarded` 与 `X-Forwarded-Proto` 请求头，以便在 JSON 目录列表中生成正确的外部访问地址。

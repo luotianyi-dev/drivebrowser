@@ -1,0 +1,13 @@
+/drivebrowser
+/drivebrowser.exe
+/drivebrowser.toml
+/.env
+/.env.*
+/credentials/
+/secrets/
+*credentials*.json
+*service-account*.json
+google-service-account.json
+*.pem
+*.key
+.DS_Store

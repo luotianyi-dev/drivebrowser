@@ -1,0 +1,212 @@
+package config
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
+	"github.com/pelletier/go-toml/v2"
+)
+
+const (
+	ExportOffice   = "office"
+	ExportDisabled = "disabled"
+)
+
+type Config struct {
+	ServiceAccountFile   string   `toml:"service_account_file"`
+	ServiceAccountBase64 string   `toml:"service_account_base64"`
+	RootFolderID         string   `toml:"root_folder_id"`
+	ImpersonateUser      string   `toml:"impersonate_user"`
+	Listen               string   `toml:"listen"`
+	Mask                 []string `toml:"mask"`
+	Disallow             []string `toml:"disallow"`
+	GoogleExport         string   `toml:"google_export"`
+	SiteName             string   `toml:"site_name"`
+}
+
+func Load(args []string, help io.Writer) (Config, error) {
+	return load(args, help, os.LookupEnv)
+}
+
+func load(args []string, help io.Writer, env func(string) (string, bool)) (Config, error) {
+	var cli Config
+	var configPath string
+	flags := flag.NewFlagSet("drivebrowser", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&configPath, "config", "", "path to the TOML configuration file")
+	flags.StringVar(&cli.ServiceAccountFile, "service-account-file", "", "path to the Service Account JSON file")
+	flags.StringVar(&cli.RootFolderID, "root-folder-id", "", "Google Drive root folder ID")
+	flags.StringVar(&cli.ImpersonateUser, "impersonate-user", "", "Google Workspace user email to impersonate")
+	flags.StringVar(&cli.Listen, "listen", "", "address to listen on (default 127.0.0.1:8080)")
+	flags.StringVar(&cli.GoogleExport, "google-export", "", "native document export mode: office or disabled (default office)")
+	flags.Func("mask", "hide a root-relative glob (repeatable, empty to clear)", appendRule(&cli.Mask))
+	flags.Func("disallow", "prohibit a root-relative glob (repeatable, empty to clear)", appendRule(&cli.Disallow))
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			flags.SetOutput(help)
+			fmt.Fprintln(help, "Usage: drivebrowser [options]")
+			flags.PrintDefaults()
+			return Config{}, err
+		}
+		return Config{}, errors.New("Invalid command-line arguments. Run drivebrowser --help for usage")
+	}
+	if flags.NArg() != 0 {
+		return Config{}, errors.New("Unexpected positional arguments. Run drivebrowser --help for usage")
+	}
+	set := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+
+	cfg := Config{Listen: "127.0.0.1:8080", GoogleExport: ExportOffice, SiteName: "drivebrowser"}
+	path, explicit := env("DRIVEBROWSER_CONFIG")
+	if set["config"] {
+		path, explicit = configPath, true
+	}
+	if !explicit {
+		path = "drivebrowser.toml"
+	}
+	if err := readTOML(path, explicit, &cfg); err != nil {
+		return Config{}, err
+	}
+
+	for _, field := range []struct {
+		name string
+		env  string
+		dst  *string
+		cli  string
+	}{
+		{"service-account-file", "SERVICE_ACCOUNT_FILE", &cfg.ServiceAccountFile, cli.ServiceAccountFile},
+		{"", "SERVICE_ACCOUNT_BASE64", &cfg.ServiceAccountBase64, ""},
+		{"root-folder-id", "ROOT_FOLDER_ID", &cfg.RootFolderID, cli.RootFolderID},
+		{"impersonate-user", "IMPERSONATE_USER", &cfg.ImpersonateUser, cli.ImpersonateUser},
+		{"listen", "LISTEN", &cfg.Listen, cli.Listen},
+		{"google-export", "GOOGLE_EXPORT", &cfg.GoogleExport, cli.GoogleExport},
+		{"", "SITE_NAME", &cfg.SiteName, ""},
+	} {
+		if set[field.name] {
+			*field.dst = field.cli
+		} else if value, ok := env("DRIVEBROWSER_" + field.env); ok {
+			*field.dst = value
+		}
+	}
+	for _, field := range []struct {
+		name string
+		env  string
+		dst  *[]string
+		cli  []string
+	}{
+		{"mask", "DRIVEBROWSER_MASK", &cfg.Mask, cli.Mask},
+		{"disallow", "DRIVEBROWSER_DISALLOW", &cfg.Disallow, cli.Disallow},
+	} {
+		if set[field.name] {
+			*field.dst = field.cli
+		} else if value, ok := env(field.env); ok {
+			rules, valid := parseRules(value)
+			if !valid {
+				return Config{}, fmt.Errorf("%s must be a JSON string array", field.env)
+			}
+			*field.dst = rules
+		}
+	}
+	return cfg, cfg.validate()
+}
+
+func appendRule(rules *[]string) func(string) error {
+	return func(value string) error {
+		if value != "" {
+			*rules = append(*rules, value)
+		}
+		return nil
+	}
+}
+
+func parseRules(value string) ([]string, bool) {
+	if value == "" {
+		return nil, true
+	}
+	// JSON null silently decodes into a Go string's zero value.
+	var elements []*string
+	if err := json.Unmarshal([]byte(value), &elements); err != nil || elements == nil {
+		return nil, false
+	}
+	rules := make([]string, 0, len(elements))
+	for _, element := range elements {
+		if element == nil {
+			return nil, false
+		}
+		rules = append(rules, *element)
+	}
+	return rules, true
+}
+
+func readTOML(path string, explicit bool, cfg *Config) error {
+	file, err := os.Open(path)
+	if !explicit && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.New("Could not open the selected TOML configuration file")
+	}
+	defer file.Close()
+	// Decoder errors can quote sources containing inline credentials.
+	if err := toml.NewDecoder(file).DisallowUnknownFields().Decode(cfg); err != nil {
+		return errors.New("Invalid TOML configuration: check syntax, field names, and value types")
+	}
+	if cfg.ServiceAccountFile != "" && !filepath.IsAbs(cfg.ServiceAccountFile) {
+		absolutePath, err := filepath.Abs(filepath.Join(filepath.Dir(path), cfg.ServiceAccountFile))
+		if err != nil {
+			return errors.New("Could not resolve service_account_file relative to the TOML configuration")
+		}
+		cfg.ServiceAccountFile = absolutePath
+	}
+	return nil
+}
+
+func (cfg Config) validate() error {
+	switch {
+	case (cfg.ServiceAccountFile == "") == (cfg.ServiceAccountBase64 == ""):
+		return errors.New("Exactly one of service_account_file and service_account_base64 is required")
+	case cfg.RootFolderID == "":
+		return errors.New("root_folder_id is required")
+	case cfg.Listen == "":
+		return errors.New("listen must be nonempty")
+	case cfg.GoogleExport != ExportOffice && cfg.GoogleExport != ExportDisabled:
+		return errors.New("google_export must be office or disabled")
+	case strings.TrimSpace(cfg.SiteName) == "":
+		return errors.New("site_name must be nonempty")
+	}
+	for _, ruleList := range []struct {
+		name  string
+		rules []string
+	}{{"mask", cfg.Mask}, {"disallow", cfg.Disallow}} {
+		for i, rule := range ruleList.rules {
+			if rule == "" || !doublestar.ValidatePattern(rule) {
+				return fmt.Errorf("Invalid glob in %s at position %d", ruleList.name, i+1)
+			}
+		}
+	}
+	return nil
+}
+
+func (cfg Config) Credentials() ([]byte, error) {
+	if cfg.ServiceAccountFile != "" {
+		data, err := os.ReadFile(cfg.ServiceAccountFile)
+		if err != nil {
+			return nil, errors.New("Could not read the Service Account credentials file")
+		}
+		return data, nil
+	}
+	for _, encoding := range []*base64.Encoding{base64.StdEncoding.Strict(), base64.RawStdEncoding.Strict()} {
+		if data, err := encoding.DecodeString(cfg.ServiceAccountBase64); err == nil {
+			return data, nil
+		}
+	}
+	return nil, errors.New("Invalid Base64 Service Account credentials")
+}
