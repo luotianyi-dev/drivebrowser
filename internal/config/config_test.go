@@ -23,6 +23,9 @@ mask = ["toml"]
 disallow = ["private/**"]
 google_export = "disabled"
 site_name = "TOML Library"
+
+[footer]
+show_debug = true
 `
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -42,16 +45,17 @@ site_name = "TOML Library"
 	}
 	if cfg.ServiceAccountFile != filepath.Join(dir, "keys", "account.json") || cfg.RootFolderID != "cli" ||
 		cfg.ImpersonateUser != "" || cfg.Listen != "localhost:9000" || cfg.GoogleExport != ExportDisabled || cfg.SiteName != "Team Library" ||
-		!slices.Equal(cfg.Mask, []string{"one", "two"}) || len(cfg.Disallow) != 0 {
+		!cfg.Footer.ShowDebug || !slices.Equal(cfg.Mask, []string{"one", "two"}) || len(cfg.Disallow) != 0 {
 		t.Fatalf("Unexpected merged configuration: %+v", cfg)
 	}
 
+	env["DRIVEBROWSER_FOOTER_SHOW_DEBUG"] = "false"
 	env["DRIVEBROWSER_SERVICE_ACCOUNT_BASE64"] = "e30="
 	if _, err := load([]string{"--config", path}, io.Discard, lookup); err == nil {
 		t.Fatal("Credentials from distinct sources were accepted together")
 	}
 	cfg, err = load([]string{"--config", path, "--service-account-file=", "--mask="}, io.Discard, lookup)
-	if err != nil || cfg.ServiceAccountFile != "" || len(cfg.Mask) != 0 || cfg.RootFolderID != "env" {
+	if err != nil || cfg.ServiceAccountFile != "" || len(cfg.Mask) != 0 || cfg.RootFolderID != "env" || cfg.Footer.ShowDebug {
 		t.Fatalf("Explicit clears did not apply: %+v, %v", cfg, err)
 	}
 	if decoded, err := cfg.Credentials(); err != nil || string(decoded) != "{}" {
@@ -61,9 +65,10 @@ site_name = "TOML Library"
 	delete(env, "DRIVEBROWSER_CONFIG")
 	delete(env, "DRIVEBROWSER_SERVICE_ACCOUNT_BASE64")
 	delete(env, "DRIVEBROWSER_SITE_NAME")
+	delete(env, "DRIVEBROWSER_FOOTER_SHOW_DEBUG")
 	env["DRIVEBROWSER_SERVICE_ACCOUNT_FILE"] = "relative.json"
 	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
-	if err != nil || cfg.ServiceAccountFile != "relative.json" || cfg.SiteName != "TOML Library" || !slices.Equal(cfg.Mask, []string{"env"}) {
+	if err != nil || cfg.ServiceAccountFile != "relative.json" || cfg.SiteName != "TOML Library" || !cfg.Footer.ShowDebug || !slices.Equal(cfg.Mask, []string{"env"}) {
 		t.Fatalf("Environment override failed: %+v, %v", cfg, err)
 	}
 }
@@ -73,12 +78,13 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 	env := map[string]string{"DRIVEBROWSER_ROOT_FOLDER_ID": "root", "DRIVEBROWSER_SERVICE_ACCOUNT_FILE": "creds.json"}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	cfg, err := load(nil, io.Discard, lookup)
-	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" {
+	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" || cfg.Footer.ShowDebug {
 		t.Fatalf("Defaults failed: %v, %v", cfg, err)
 	}
 	for _, args := range [][]string{
 		{"--config=missing.toml"}, {"--config="}, {"--root-folder-id="}, {"--service-account-file="},
 		{"--mask=["}, {"--google-export=pdf"}, {"--listen="}, {"--service-account-base64=TEST_SENTINEL"}, {"--site-name=Library"},
+		{"--show-debug=true"}, {"--footer-show-debug=true"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -96,6 +102,13 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 		t.Errorf("Expected a validation error for a blank site name, got %v", err)
 	}
 	delete(env, "DRIVEBROWSER_SITE_NAME")
+	for _, value := range []string{"yes", ""} {
+		env["DRIVEBROWSER_FOOTER_SHOW_DEBUG"] = value
+		if _, err := load(nil, io.Discard, lookup); err == nil || !strings.Contains(err.Error(), "DRIVEBROWSER_FOOTER_SHOW_DEBUG") {
+			t.Errorf("Expected a validation error for DRIVEBROWSER_FOOTER_SHOW_DEBUG=%q, got %v", value, err)
+		}
+	}
+	delete(env, "DRIVEBROWSER_FOOTER_SHOW_DEBUG")
 	if err := os.WriteFile("drivebrowser.toml", []byte(`service_account_base64 = ["TEST_SENTINEL"]`), 0600); err != nil {
 		t.Fatal(err)
 	}

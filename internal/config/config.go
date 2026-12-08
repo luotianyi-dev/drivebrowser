@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -20,16 +21,21 @@ const (
 	ExportDisabled = "disabled"
 )
 
+type FooterConfig struct {
+	ShowDebug bool `toml:"show_debug"`
+}
+
 type Config struct {
-	ServiceAccountFile   string   `toml:"service_account_file"`
-	ServiceAccountBase64 string   `toml:"service_account_base64"`
-	RootFolderID         string   `toml:"root_folder_id"`
-	ImpersonateUser      string   `toml:"impersonate_user"`
-	Listen               string   `toml:"listen"`
-	Mask                 []string `toml:"mask"`
-	Disallow             []string `toml:"disallow"`
-	GoogleExport         string   `toml:"google_export"`
-	SiteName             string   `toml:"site_name"`
+	ServiceAccountFile   string       `toml:"service_account_file"`
+	ServiceAccountBase64 string       `toml:"service_account_base64"`
+	RootFolderID         string       `toml:"root_folder_id"`
+	ImpersonateUser      string       `toml:"impersonate_user"`
+	Listen               string       `toml:"listen"`
+	Mask                 []string     `toml:"mask"`
+	Disallow             []string     `toml:"disallow"`
+	GoogleExport         string       `toml:"google_export"`
+	SiteName             string       `toml:"site_name"`
+	Footer               FooterConfig `toml:"footer"`
 }
 
 func Load(args []string, help io.Writer) (Config, error) {
@@ -114,6 +120,13 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			}
 			*field.dst = rules
 		}
+	}
+	if value, ok := env("DRIVEBROWSER_FOOTER_SHOW_DEBUG"); ok {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, errors.New("DRIVEBROWSER_FOOTER_SHOW_DEBUG must be a boolean")
+		}
+		cfg.Footer.ShowDebug = parsed
 	}
 	return cfg, cfg.validate()
 }

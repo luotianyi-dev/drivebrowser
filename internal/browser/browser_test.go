@@ -91,7 +91,7 @@ func request(h http.Handler, target, accept string) *httptest.ResponseRecorder {
 }
 
 func TestSiteNameInHTML(t *testing.T) {
-	h := New(fixture(), "Library <Archive> & Files", nil, nil, true)
+	h := New(fixture(), "Library <Archive> & Files", nil, nil, true, Footer{})
 	for _, page := range []struct {
 		path, title string
 		status      int
@@ -113,7 +113,7 @@ func TestRoutesAndVisibility(t *testing.T) {
 	d.transfer = func(_ context.Context, id, _ string) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(id))}, nil
 	}
-	h := New(d, "Drivebrowser", []string{"masked", "**/*.tmp"}, []string{"private"}, true)
+	h := New(d, "Drivebrowser", []string{"masked", "**/*.tmp"}, []string{"private"}, true, Footer{})
 	for _, tc := range []struct {
 		path   string
 		status int
@@ -160,7 +160,7 @@ func TestRoutesAndVisibility(t *testing.T) {
 		!strings.Contains(root, "<td>0 B</td>") || !strings.Contains(root, "<td>—</td>") {
 		t.Fatal("HTML did not render sort links and file sizes")
 	}
-	withDisabledExport := New(d, "Drivebrowser", nil, []string{"private/**"}, false)
+	withDisabledExport := New(d, "Drivebrowser", nil, []string{"private/**"}, false, Footer{})
 	if w := request(withDisabledExport, "/_/My%20r%C3%A9sum%C3%A9", listingType); w.Code != 404 {
 		t.Errorf("Disabled export returned %d", w.Code)
 	}
@@ -173,7 +173,7 @@ func TestRoutesAndVisibility(t *testing.T) {
 }
 
 func TestDirectoryJSONAndSchema(t *testing.T) {
-	h := New(fixture(), "Drivebrowser", nil, nil, true)
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
 	r := httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/?sort=size&order=desc", nil)
 	r.Header.Set("Accept", listingType)
 	r.Header.Set("Forwarded", `for="quoted,element;here";proto=HTTPS;host="drive.example.test:9443", host=ignored.test`)
@@ -259,7 +259,7 @@ func TestAcceptPreferences(t *testing.T) {
 			t.Errorf("Accept %v got %q, want %q", tc.header, got, tc.want)
 		}
 	}
-	w := request(New(fixture(), "Drivebrowser", nil, nil, true), "/_/", "image/png")
+	w := request(New(fixture(), "Drivebrowser", nil, nil, true, Footer{}), "/_/", "image/png")
 	if w.Code != 406 || w.Header().Get("Vary") != "Accept, Forwarded, X-Forwarded-Proto" {
 		t.Errorf("Unacceptable representation returned %d, %v", w.Code, w.Header())
 	}
@@ -329,7 +329,7 @@ func TestDownloadAndExportResponses(t *testing.T) {
 			r.Header.Set("Range", tc.arg)
 		}
 		w := httptest.NewRecorder()
-		New(d, "Drivebrowser", nil, nil, true).ServeHTTP(w, r)
+		New(d, "Drivebrowser", nil, nil, true, Footer{}).ServeHTTP(w, r)
 		if w.Code != tc.status {
 			t.Fatalf("%s returned %d, want %d", tc.path, w.Code, tc.status)
 		}
@@ -350,7 +350,7 @@ func TestDownloadAndExportResponses(t *testing.T) {
 	d.transfer = func(context.Context, string, string) (*http.Response, error) {
 		return nil, errors.New("MOCK_UPSTREAM_PAYLOAD")
 	}
-	w := request(New(d, "Drivebrowser", nil, nil, true), "/_/Slides", "")
+	w := request(New(d, "Drivebrowser", nil, nil, true, Footer{}), "/_/Slides", "")
 	if w.Code != 502 || !strings.Contains(w.Body.String(), "could not export") || strings.Contains(w.Body.String(), "MOCK_UPSTREAM_PAYLOAD") {
 		t.Errorf("Unexpected upstream error response: %d %s", w.Code, w.Body)
 	}
@@ -382,12 +382,51 @@ func TestDownloadStreamsAndClosesOnCancellation(t *testing.T) {
 				return len(data), nil
 			},
 		}
-		New(d, "Drivebrowser", nil, nil, true).ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/_/zero", nil))
+		New(d, "Drivebrowser", nil, nil, true, Footer{}).ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/_/zero", nil))
 		if !body.closed || body.largestRead > 64*1024 || w.status != http.StatusOK ||
 			(cancelEarly && body.remaining < payloadSize-64*1024) ||
 			(!cancelEarly && body.remaining != 0) {
 			t.Errorf("Unexpected transfer with early cancellation=%t: %+v, HTTP %d", cancelEarly, body, w.status)
 		}
+	}
+}
+
+func TestFooterVersionAndDebugInfo(t *testing.T) {
+	base := Footer{
+		Version:   "v1.2.3",
+		Commit:    "1717ad4",
+		BuildTime: "2026-12-08T12:00:00Z",
+		GoVersion: "go1.26.5",
+	}
+
+	hiddenDebug := New(fixture(), "Drivebrowser", nil, nil, true, base)
+	for _, path := range []string{"/_/", "/_/missing"} {
+		body := request(hiddenDebug, path, "").Body.String()
+		if !strings.Contains(body, `<footer class="site-footer">`) || !strings.Contains(body, "drivebrowser v1.2.3") {
+			t.Errorf("Expected version in footer on %s: %s", path, body)
+		}
+		for _, secret := range []string{"commit 1717ad4", "built 2026-12-08T12:00:00Z", "go1.26.5"} {
+			if strings.Contains(body, secret) {
+				t.Errorf("Unexpected debug info %q on %s when disabled", secret, path)
+			}
+		}
+	}
+
+	withDebug := base
+	withDebug.ShowDebug = true
+	shownDebug := New(fixture(), "Drivebrowser", nil, nil, true, withDebug)
+	for _, path := range []string{"/_/", "/_/missing"} {
+		body := request(shownDebug, path, "").Body.String()
+		for _, want := range []string{"drivebrowser v1.2.3", "commit 1717ad4", "built 2026-12-08T12:00:00Z", "go1.26.5"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("Expected %q in footer on %s: %s", want, path, body)
+			}
+		}
+	}
+
+	escaped := New(fixture(), "Drivebrowser", nil, nil, true, Footer{Version: "v1.0<script>"})
+	if body := request(escaped, "/_/", "").Body.String(); !strings.Contains(body, "drivebrowser v1.0&lt;script&gt;") {
+		t.Errorf("Expected escaped footer version, got %s", body)
 	}
 }
 

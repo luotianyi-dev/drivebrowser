@@ -39,16 +39,29 @@ func readAsset(name string) []byte {
 	return data
 }
 
+type Footer struct {
+	Version   string
+	Commit    string
+	BuildTime string
+	GoVersion string
+	ShowDebug bool
+}
+
+func (f Footer) HasContent() bool {
+	return f.Version != ""
+}
+
 type Handler struct {
 	drive        Drive
 	siteName     string
 	mask         []string
 	disallow     []string
 	officeExport bool
+	footer       Footer
 }
 
-func New(drive Drive, siteName string, mask, disallow []string, officeExport bool) *Handler {
-	return &Handler{drive: drive, siteName: siteName, mask: mask, disallow: disallow, officeExport: officeExport}
+func New(drive Drive, siteName string, mask, disallow []string, officeExport bool, footer Footer) *Handler {
+	return &Handler{drive: drive, siteName: siteName, mask: mask, disallow: disallow, officeExport: officeExport, footer: footer}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -136,6 +149,7 @@ type directoryPage struct {
 	Breadcrumbs []breadcrumb
 	Entries     []entry
 	Ordering    ordering
+	Footer      Footer
 }
 
 func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gdrive.Item, names []string) {
@@ -180,7 +194,7 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	}
 	order.sort(entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, breadcrumbs[len(breadcrumbs)-1].Name, breadcrumbs, entries, order}
+	page := directoryPage{h.siteName, breadcrumbs[len(breadcrumbs)-1].Name, breadcrumbs, entries, order, h.footer}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
 		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")
@@ -275,7 +289,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, status int,
 		Status   int
 		Title    string
 		Message  string
-	}{h.siteName, status, http.StatusText(status), message}
+		Footer   Footer
+	}{h.siteName, status, http.StatusText(status), message, h.footer}
 	if err := pages.ExecuteTemplate(&body, "error.html", page); err != nil {
 		http.Error(w, message, status)
 		return

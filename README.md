@@ -49,11 +49,13 @@ disallow = ["private/**"]
 | `google_export` | `DRIVEBROWSER_GOOGLE_EXPORT` | `--google-export` | `office` | Google 原生文档导出模式：`office`或 `disabled` |
 | `mask` | `DRIVEBROWSER_MASK` | `--mask` | 空 | 隐藏的配路径（glob 格式） |
 | `disallow` | `DRIVEBROWSER_DISALLOW` | `--disallow` | 空 | 禁止访问的路径（glob格式） |
+| `footer.show_debug` | `DRIVEBROWSER_FOOTER_SHOW_DEBUG` | 无 | `false` | 是否在页脚展示 commit hash、构建时间与 Go 版本等调试信息 |
 
 注：
 1. `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。
 2. `--mask` 匹配的文件（夹）将不展示在目录列表中，但依然可通过 URL 下载。
 3. `--disallow` 匹配的文件（夹）既不展示在目录列表中，也会被禁止下载（返回 404）。
+4. `footer.show_debug` 归属 TOML 的 `[footer]` 子表，可通过环境变量 `DRIVEBROWSER_FOOTER_SHOW_DEBUG` 覆盖，不提供命令行参数。
 
 ## 运行方式
 ### 直接运行

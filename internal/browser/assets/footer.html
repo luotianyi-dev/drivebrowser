@@ -1,0 +1,18 @@
+{{define "footer"}}
+{{if .HasContent}}
+<footer class="site-footer">
+  <div class="shell footer-inner">
+    {{if .Version}}
+    <div class="footer-meta">
+      <span>drivebrowser {{.Version}}</span>
+      {{if .ShowDebug}}
+        {{if .Commit}}<span>commit {{.Commit}}</span>{{end}}
+        {{if .BuildTime}}<span>built {{.BuildTime}}</span>{{end}}
+        {{if .GoVersion}}<span>{{.GoVersion}}</span>{{end}}
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+</footer>
+{{end}}
+{{end}}

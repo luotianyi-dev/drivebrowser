@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"drivebrowser/internal/browser"
+	"drivebrowser/internal/buildinfo"
 	"drivebrowser/internal/config"
 	"drivebrowser/internal/gdrive"
 )
@@ -46,8 +47,16 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	info := buildinfo.Current()
+	footer := browser.Footer{
+		Version:   info.Version,
+		Commit:    info.Commit,
+		BuildTime: info.BuildTime,
+		GoVersion: info.GoVersion,
+		ShowDebug: cfg.Footer.ShowDebug,
+	}
 	server := &http.Server{
-		Handler:           browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice),
+		Handler:           browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
