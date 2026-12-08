@@ -448,6 +448,23 @@ func TestFooterABVersion(t *testing.T) {
 	}
 }
 
+func TestBreadcrumbsBelowDirectoryHeading(t *testing.T) {
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
+
+	rootBody := request(h, "/_/", "").Body.String()
+	if strings.Contains(rootBody, `class="breadcrumbs"`) {
+		t.Errorf("Unexpected breadcrumbs on root directory: %s", rootBody)
+	}
+
+	subBody := request(h, "/_/public%20space/", "").Body.String()
+	headingIdx := strings.Index(subBody, `class="directory-heading"`)
+	breadcrumbsIdx := strings.Index(subBody, `class="breadcrumbs"`)
+	directoryIdx := strings.Index(subBody, `class="directory"`)
+	if headingIdx < 0 || breadcrumbsIdx < 0 || directoryIdx < 0 || !(headingIdx < breadcrumbsIdx && breadcrumbsIdx < directoryIdx) {
+		t.Errorf("Expected directory-heading < breadcrumbs < directory, got indices (%d, %d, %d)", headingIdx, breadcrumbsIdx, directoryIdx)
+	}
+}
+
 type streamBody struct {
 	remaining   int
 	largestRead int
