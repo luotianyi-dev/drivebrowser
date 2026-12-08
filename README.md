@@ -78,6 +78,13 @@ disallow = ["private/**"]
 ### 自行构建
 构建 drivebrowser 需要 **Go 1.26 或更高版本**。
 ```sh
+make build
+make build-all
+make test
+make lint
+```
+或者直接使用 `go` 命令：
+```sh
 go build -o drivebrowser .
 go test ./...
 ```

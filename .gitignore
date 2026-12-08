@@ -1,5 +1,6 @@
 /drivebrowser
 /drivebrowser.exe
+/dist/
 /drivebrowser.toml
 /.env
 /.env.*
