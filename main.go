@@ -54,6 +54,7 @@ func run(ctx context.Context, args []string) error {
 		BuildTime: info.BuildTime,
 		GoVersion: info.GoVersion,
 		ShowDebug: cfg.Footer.ShowDebug,
+		ABVersion: cfg.Footer.ABVersion,
 	}
 	server := &http.Server{
 		Handler:           browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer),

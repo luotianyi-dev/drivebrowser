@@ -22,7 +22,8 @@ const (
 )
 
 type FooterConfig struct {
-	ShowDebug bool `toml:"show_debug"`
+	ShowDebug bool   `toml:"show_debug"`
+	ABVersion string `toml:"-"`
 }
 
 type Config struct {
@@ -127,6 +128,9 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			return Config{}, errors.New("DRIVEBROWSER_FOOTER_SHOW_DEBUG must be a boolean")
 		}
 		cfg.Footer.ShowDebug = parsed
+	}
+	if value, ok := env("DRIVEBROWSER_AB_VERSION"); ok {
+		cfg.Footer.ABVersion = strings.TrimSpace(value)
 	}
 	return cfg, cfg.validate()
 }

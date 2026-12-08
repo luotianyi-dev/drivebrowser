@@ -50,12 +50,13 @@ show_debug = true
 	}
 
 	env["DRIVEBROWSER_FOOTER_SHOW_DEBUG"] = "false"
+	env["DRIVEBROWSER_AB_VERSION"] = " canary-b "
 	env["DRIVEBROWSER_SERVICE_ACCOUNT_BASE64"] = "e30="
 	if _, err := load([]string{"--config", path}, io.Discard, lookup); err == nil {
 		t.Fatal("Credentials from distinct sources were accepted together")
 	}
 	cfg, err = load([]string{"--config", path, "--service-account-file=", "--mask="}, io.Discard, lookup)
-	if err != nil || cfg.ServiceAccountFile != "" || len(cfg.Mask) != 0 || cfg.RootFolderID != "env" || cfg.Footer.ShowDebug {
+	if err != nil || cfg.ServiceAccountFile != "" || len(cfg.Mask) != 0 || cfg.RootFolderID != "env" || cfg.Footer.ShowDebug || cfg.Footer.ABVersion != "canary-b" {
 		t.Fatalf("Explicit clears did not apply: %+v, %v", cfg, err)
 	}
 	if decoded, err := cfg.Credentials(); err != nil || string(decoded) != "{}" {
@@ -66,9 +67,10 @@ show_debug = true
 	delete(env, "DRIVEBROWSER_SERVICE_ACCOUNT_BASE64")
 	delete(env, "DRIVEBROWSER_SITE_NAME")
 	delete(env, "DRIVEBROWSER_FOOTER_SHOW_DEBUG")
+	env["DRIVEBROWSER_AB_VERSION"] = "  \t "
 	env["DRIVEBROWSER_SERVICE_ACCOUNT_FILE"] = "relative.json"
 	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
-	if err != nil || cfg.ServiceAccountFile != "relative.json" || cfg.SiteName != "TOML Library" || !cfg.Footer.ShowDebug || !slices.Equal(cfg.Mask, []string{"env"}) {
+	if err != nil || cfg.ServiceAccountFile != "relative.json" || cfg.SiteName != "TOML Library" || !cfg.Footer.ShowDebug || cfg.Footer.ABVersion != "" || !slices.Equal(cfg.Mask, []string{"env"}) {
 		t.Fatalf("Environment override failed: %+v, %v", cfg, err)
 	}
 }
@@ -78,13 +80,13 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 	env := map[string]string{"DRIVEBROWSER_ROOT_FOLDER_ID": "root", "DRIVEBROWSER_SERVICE_ACCOUNT_FILE": "creds.json"}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	cfg, err := load(nil, io.Discard, lookup)
-	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" || cfg.Footer.ShowDebug {
+	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" || cfg.Footer.ShowDebug || cfg.Footer.ABVersion != "" {
 		t.Fatalf("Defaults failed: %v, %v", cfg, err)
 	}
 	for _, args := range [][]string{
 		{"--config=missing.toml"}, {"--config="}, {"--root-folder-id="}, {"--service-account-file="},
 		{"--mask=["}, {"--google-export=pdf"}, {"--listen="}, {"--service-account-base64=TEST_SENTINEL"}, {"--site-name=Library"},
-		{"--show-debug=true"}, {"--footer-show-debug=true"},
+		{"--show-debug=true"}, {"--footer-show-debug=true"}, {"--ab-version=canary"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -118,5 +120,11 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 	var help bytes.Buffer
 	if _, err := load([]string{"--help"}, &help, lookup); !errors.Is(err, flag.ErrHelp) || !strings.Contains(help.String(), "-google-export") {
 		t.Errorf("Help failed: %v, %q", err, &help)
+	}
+	if err := os.WriteFile("drivebrowser.toml", []byte("[footer]\nab_version = \"canary\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(nil, io.Discard, lookup); err == nil {
+		t.Error("Expected ab_version in TOML [footer] to be rejected")
 	}
 }

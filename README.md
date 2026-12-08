@@ -50,6 +50,7 @@ disallow = ["private/**"]
 | `mask` | `DRIVEBROWSER_MASK` | `--mask` | 空 | 隐藏的配路径（glob 格式） |
 | `disallow` | `DRIVEBROWSER_DISALLOW` | `--disallow` | 空 | 禁止访问的路径（glob格式） |
 | `footer.show_debug` | `DRIVEBROWSER_FOOTER_SHOW_DEBUG` | 无 | `false` | 是否在页脚展示 commit hash、构建时间与 Go 版本等调试信息 |
+| 无 | `DRIVEBROWSER_AB_VERSION` | 无 | 空 | 页脚展示的 A/B 测试版本标识，未设置时不渲染 |
 
 注：
 1. `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。

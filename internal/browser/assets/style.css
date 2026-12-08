@@ -203,6 +203,18 @@ tr:hover td, tr:focus-within td { background: #f4f8fe; }
   color: #6e7c8d;
 }
 
+.footer-ab {
+  display: inline-block;
+  padding: .15rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #edf2f7;
+  color: #202832;
+  font-size: .75rem;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

@@ -45,10 +45,11 @@ type Footer struct {
 	BuildTime string
 	GoVersion string
 	ShowDebug bool
+	ABVersion string
 }
 
 func (f Footer) HasContent() bool {
-	return f.Version != ""
+	return f.Version != "" || f.ABVersion != ""
 }
 
 type Handler struct {

@@ -430,6 +430,24 @@ func TestFooterVersionAndDebugInfo(t *testing.T) {
 	}
 }
 
+func TestFooterABVersion(t *testing.T) {
+	withoutAB := New(fixture(), "Drivebrowser", nil, nil, true, Footer{Version: "v1.2.3"})
+	for _, path := range []string{"/_/", "/_/missing"} {
+		body := request(withoutAB, path, "").Body.String()
+		if strings.Contains(body, "data-ab-version") || strings.Contains(body, "footer-ab") {
+			t.Errorf("Unexpected A/B label on %s when unset: %s", path, body)
+		}
+	}
+
+	withAB := New(fixture(), "Drivebrowser", nil, nil, true, Footer{Version: "v1.2.3", ABVersion: "canary <B>&1"})
+	for _, path := range []string{"/_/", "/_/missing"} {
+		body := request(withAB, path, "").Body.String()
+		if !strings.Contains(body, `<footer class="site-footer">`) || !strings.Contains(body, `<span class="footer-ab" data-ab-version>canary &lt;B&gt;&amp;1</span>`) {
+			t.Errorf("Expected escaped A/B label in footer on %s: %s", path, body)
+		}
+	}
+}
+
 type streamBody struct {
 	remaining   int
 	largestRead int
