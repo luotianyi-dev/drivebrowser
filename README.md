@@ -75,6 +75,22 @@ disallow = ["private/**"]
 ### 使用 systemd
 仓库中已提供参考服务文件 [systemd/drivebrowser.service](systemd/drivebrowser.service)。根据实际部署环境调整其中的二进制路径、配置文件路径与运行用户后，即可交由 systemd 托管运行。
 
+### 使用 Docker
+镜像会通过 GitHub Actions 自动构建多架构版本（`linux/amd64`、`linux/arm64`）并发布至 `ghcr.io/luotianyi-dev/drivebrowser`。
+
+直接运行已发布镜像（以通过环境变量传入配置为例）：
+```sh
+docker run --rm -p 8080:8080 \
+  -e DRIVEBROWSER_ROOT_FOLDER_ID=YOUR_FOLDER_ID \
+  -e DRIVEBROWSER_SERVICE_ACCOUNT_BASE64=... \
+  ghcr.io/luotianyi-dev/drivebrowser:main
+```
+
+或本地自行构建镜像：
+```sh
+docker build -t drivebrowser:local .
+```
+
 ### 自行构建
 构建 drivebrowser 需要 **Go 1.26 或更高版本**。
 ```sh
