@@ -75,6 +75,44 @@ a { color: var(--accent); text-underline-offset: .2em; }
   border-bottom: 1px solid var(--border);
 }
 
+.header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.lang-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.lang-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lang-switcher select {
+  min-height: 2rem;
+  padding: .2rem .5rem;
+  border: 1px solid var(--input-border);
+  border-radius: .45rem;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: .875rem;
+  cursor: pointer;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;

@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/lang.js" defer></script>
   <script src="/assets/search.js" defer></script>
   <script src="/assets/sort.js" defer></script>
   {{if .Checksums}}<script src="/assets/checksum.js" defer></script>{{end}}
@@ -13,14 +14,12 @@
 </head>
 <body>
   {{if .Entries}}{{template "icons"}}{{end}}
-  <header class="site-header">
-    <div class="shell"><a class="brand" href="/_/">{{.SiteName}}</a></div>
-  </header>
+  {{template "header" .}}
   <main class="shell">
     <div class="directory-heading">
       <h1>{{.Title}}</h1>
       {{if gt (len .Breadcrumbs) 1}}
-      <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <nav class="breadcrumbs" aria-label="{{.T.BreadcrumbLabel}}">
         <ol>
           {{range .Breadcrumbs}}
             <li>{{if .Current}}<span aria-current="page">{{.Name}}</span>{{else}}<a href="{{.Href}}">{{.Name}}</a>{{end}}</li>
@@ -30,14 +29,14 @@
       {{end}}
       {{if .Entries}}
       <label class="search" data-search hidden>
-        <span class="visually-hidden">Search this folder</span>
-        <input type="search" placeholder="Search this folder" autocomplete="off">
+        <span class="visually-hidden">{{.T.SearchPlaceholder}}</span>
+        <input type="search" placeholder="{{.T.SearchPlaceholder}}" autocomplete="off">
       </label>
       {{end}}
       {{if .DownloadDomains}}
       <label class="download-domain" data-download-domain hidden>
-        <span class="download-domain-label">Download server</span>
-        <select aria-label="Download server">
+        <span class="download-domain-label">{{.T.DownloadServerLabel}}</span>
+        <select aria-label="{{.T.DownloadServerLabel}}">
           {{range .DownloadDomains}}
           <option value="{{.Value}}" data-prefix="{{.Prefix}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
           {{end}}
@@ -47,11 +46,11 @@
     </div>
     {{if .Entries}}
     <div class="directory{{if .FixedRowHeight}} fixed-rows{{end}}">
-      <table aria-label="Folder contents" data-directory-table>
+      <table aria-label="{{.T.FolderContentsLabel}}" data-directory-table>
         <thead>
           <tr>
-            <th scope="col" aria-sort="ascending"><button type="button" class="sort-button" data-sort="name">Name</button></th>
-            <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="size">Size</button></th>
+            <th scope="col" aria-sort="ascending"><button type="button" class="sort-button" data-sort="name">{{.T.ColumnName}}</button></th>
+            <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="size">{{.T.ColumnSize}}</button></th>
           </tr>
         </thead>
         <tbody>
@@ -60,7 +59,7 @@
             <td>
               <a class="item" href="{{.DownloadHref}}"{{if ne .Type "folder"}} data-href="{{.Href}}"{{end}} title="{{.Name}}">
                 <svg class="item-icon {{.Type}} icon-{{.Icon}}" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-{{.Icon}}"></use></svg>
-                {{if eq .Type "folder"}}<span class="visually-hidden">Folder:</span>{{end}}
+                {{if eq .Type "folder"}}<span class="visually-hidden">{{$.T.FolderPrefix}}</span>{{end}}
                 <span class="item-name" data-name>{{.Name}}</span>
               </a>
             </td>
@@ -69,13 +68,13 @@
           {{end}}
         </tbody>
       </table>
-      <p class="empty" data-no-results role="status" hidden>No names match your search.</p>
+      <p class="empty" data-no-results role="status" hidden>{{.T.NoSearchResults}}</p>
     </div>
     {{else}}
-    <p class="directory empty">This folder is empty.</p>
+    <p class="directory empty">{{.T.EmptyFolder}}</p>
     {{end}}
     {{if .Checksums}}
-    <section class="checksums" aria-label="Checksums">
+    <section class="checksums" aria-label="{{.T.ChecksumsLabel}}">
       {{range .Checksums}}
       <article class="checksum-card" data-checksum>
         <header class="checksum-header">
@@ -83,7 +82,7 @@
             <svg class="item-icon icon-checksum" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-checksum"></use></svg>
             <span>{{.Name}}</span>
           </a>
-          <button type="button" class="copy-button" data-copy-checksum hidden>Copy</button>
+          <button type="button" class="copy-button" data-copy-checksum data-label-copy="{{$.T.Copy}}" data-label-copied="{{$.T.Copied}}" data-label-copy-failed="{{$.T.CopyFailed}}" hidden>{{$.T.Copy}}</button>
         </header>
         <pre class="checksum-code"><code data-checksum-content>{{.Content}}</code></pre>
       </article>
@@ -91,6 +90,6 @@
     </section>
     {{end}}
   </main>
-  {{template "footer" .Footer}}
+  {{template "footer" .}}
 </body>
 </html>

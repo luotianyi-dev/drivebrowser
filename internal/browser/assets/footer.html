@@ -1,24 +1,24 @@
 {{define "footer"}}
-{{if .HasContent}}
+{{if .Footer.HasContent}}
 <footer class="site-footer">
   <div class="shell footer-inner">
-    {{if or .Version .ABVersion}}
+    {{if or .Footer.Version .Footer.ABVersion}}
     <div class="footer-row">
-      {{if .Version}}
+      {{if .Footer.Version}}
       <div class="footer-meta">
-        <span>{{.Version}}</span>
-        {{if .ShowDebug}}
-          {{if and .ShowCommit .Commit}}<span>commit {{.Commit}}</span>{{end}}
-          {{if .BuildTime}}<span>built {{.BuildTime}}</span>{{end}}
-          {{if .GoVersion}}<span>{{.GoVersion}}</span>{{end}}
+        <span>{{.Footer.Version}}</span>
+        {{if .Footer.ShowDebug}}
+          {{if and .Footer.ShowCommit .Footer.Commit}}<span>{{.T.FooterCommit}} {{.Footer.Commit}}</span>{{end}}
+          {{if .Footer.BuildTime}}<span>{{.T.FooterBuilt}} {{.Footer.BuildTime}}</span>{{end}}
+          {{if .Footer.GoVersion}}<span>{{.Footer.GoVersion}}</span>{{end}}
         {{end}}
       </div>
       {{end}}
-      {{if .ABVersion}}<span class="footer-ab" data-ab-version>{{.ABVersion}}</span>{{end}}
+      {{if .Footer.ABVersion}}<span class="footer-ab" data-ab-version>{{.Footer.ABVersion}}</span>{{end}}
     </div>
     {{end}}
-    {{if .HasCustomHTML}}
-    <div class="footer-custom">{{.CustomHTML}}</div>
+    {{if .Footer.HasCustomHTML}}
+    <div class="footer-custom">{{.Footer.CustomHTML}}</div>
     {{end}}
   </div>
 </footer>

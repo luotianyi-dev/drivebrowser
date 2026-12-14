@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestSiteNameInHTML(t *testing.T) {
 		status      int
 	}{
 		{"/_/", "Team Drive", http.StatusOK},
-		{"/_/missing", "Not Found", http.StatusNotFound},
+		{"/_/missing", "未找到", http.StatusNotFound},
 	} {
 		w := request(h, page.path, "")
 		const escapedName = "Library &lt;Archive&gt; &amp; Files"
@@ -129,10 +130,10 @@ func TestRoutesAndVisibility(t *testing.T) {
 		{"/_/public%20space/A%2520%20report.txt/?q=%2F", 307, "/_/public%20space/A%2520%20report.txt?q=%2F"},
 		{"/_/public%20space/A%2520%20report.txt", 200, "pct"},
 		{"/_/public%20space/a%2Fb", 200, "slash"},
-		{"/_/public%20space/nested/", 200, "This folder is empty."},
+		{"/_/public%20space/nested/", 200, "当前目录为空。"},
 		{"/_/masked/", 200, "visible"},
 		{"/_/hidden.tmp", 200, "masked-file"},
-		{"/_/duplicate/", 409, "same name"},
+		{"/_/duplicate/", 409, "多个同名"},
 		{"/_/public%20space/%2e%2e/", 404, ""},
 		{"/_/./", 404, ""},
 		{"/_/public%20space//nested/", 404, ""},
@@ -271,7 +272,7 @@ func TestAcceptPreferences(t *testing.T) {
 		}
 	}
 	w := request(New(fixture(), "Drivebrowser", nil, nil, true, Footer{}), "/_/", "image/png")
-	if w.Code != 406 || w.Header().Get("Vary") != "Accept" {
+	if w.Code != 406 || w.Header().Get("Vary") != "Accept, Accept-Language, Cookie" {
 		t.Errorf("Unacceptable representation returned %d, %v", w.Code, w.Header())
 	}
 }
@@ -363,7 +364,7 @@ func TestDownloadAndExportResponses(t *testing.T) {
 		return nil, errors.New("MOCK_UPSTREAM_PAYLOAD")
 	}
 	w := request(New(d, "Drivebrowser", nil, nil, true, Footer{}), "/_/Slides", "")
-	if w.Code != 502 || !strings.Contains(w.Body.String(), "could not export") || strings.Contains(w.Body.String(), "MOCK_UPSTREAM_PAYLOAD") {
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "无法导出") || strings.Contains(w.Body.String(), "MOCK_UPSTREAM_PAYLOAD") {
 		t.Errorf("Unexpected upstream error response: %d %s", w.Code, w.Body)
 	}
 }
@@ -551,7 +552,7 @@ func TestFooterVersionAndDebugInfo(t *testing.T) {
 		if strings.Contains(body, "drivebrowser ") {
 			t.Errorf("Unexpected drivebrowser prefix in footer on %s: %s", path, body)
 		}
-		for _, want := range []string{"<span>v1.2.3</span>", "commit 1717ad4", "built 2026-12-08T12:00:00Z", "go1.26.5"} {
+		for _, want := range []string{"<span>v1.2.3</span>", "提交 1717ad4", "构建于 2026-12-08T12:00:00Z", "go1.26.5"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("Expected %q in footer on %s: %s", want, path, body)
 			}
@@ -572,10 +573,10 @@ func TestFooterVersionAndDebugInfo(t *testing.T) {
 			if !strings.Contains(body, "<span>"+branchVer+"</span>") {
 				t.Errorf("Expected branch version %q in footer on %s: %s", branchVer, path, body)
 			}
-			if strings.Contains(body, "commit ") {
+			if strings.Contains(body, "提交 ") {
 				t.Errorf("Unexpected commit in branch footer on %s: %s", path, body)
 			}
-			for _, want := range []string{"built 2026-12-08T12:00:00Z", "go1.26.5"} {
+			for _, want := range []string{"构建于 2026-12-08T12:00:00Z", "go1.26.5"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("Expected %q in branch footer on %s: %s", want, path, body)
 				}
@@ -772,8 +773,8 @@ func TestUIHomeTitleAndSeparator(t *testing.T) {
 			name:          "error_page_escaped_separator",
 			ui:            UI{TitleSeparator: "& >"},
 			path:          "/_/missing",
-			wantPageTitle: "<title>Not Found &amp; &gt; Site &lt;Name&gt;</title>",
-			wantHeading:   "<h1>Not Found</h1>",
+			wantPageTitle: "<title>未找到 &amp; &gt; Site &lt;Name&gt;</title>",
+			wantHeading:   "<h1>未找到</h1>",
 		},
 	} {
 		h := New(d, site, nil, nil, true, Footer{}).WithUI(tc.ui)
@@ -796,7 +797,7 @@ func TestUIBreadcrumbRootModes(t *testing.T) {
 		{
 			name:      "default_custom_home",
 			ui:        DefaultUI(),
-			wantCrumb: `<a href="/_/">Home</a>`,
+			wantCrumb: `<a href="/_/">首页</a>`,
 		},
 		{
 			name:      "custom_text",
@@ -1178,7 +1179,7 @@ func TestDownloadDomainSelector(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != http.StatusOK || w.Header().Get("Vary") != "Accept, Cookie" {
+	if w.Code != http.StatusOK || w.Header().Get("Vary") != "Accept, Accept-Language, Cookie" {
 		t.Fatalf("Unexpected response: %d, Vary=%q", w.Code, w.Header().Get("Vary"))
 	}
 	body := w.Body.String()
@@ -1254,6 +1255,107 @@ func TestDownloadDomainSelector(t *testing.T) {
 
 	if w := request(h, "/assets/download-domain.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
 		t.Fatalf("/assets/download-domain.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+func TestI18nNegotiationAndRendering(t *testing.T) {
+	// Verify every locale catalog is complete.
+	for lang, cat := range catalogs {
+		for _, status := range []int{400, 404, 405, 406, 409, 416, 500, 502} {
+			if cat.HTTPStatus[strconv.Itoa(status)] == "" {
+				t.Errorf("Locale %s missing HTTP status %d", lang, status)
+			}
+		}
+		if cat.LanguageLabel == "" || cat.BreadcrumbHome == "" || cat.SearchPlaceholder == "" ||
+			cat.DownloadServerLabel == "" || cat.Copy == "" || cat.Copied == "" || cat.CopyFailed == "" ||
+			cat.BackToRoot == "" || cat.Errors.NotFound == "" || cat.Errors.ExportFailed == "" {
+			t.Errorf("Locale %s has empty required message fields", lang)
+		}
+	}
+
+	h := New(fixture(), "默认站点", nil, nil, true, Footer{}).
+		WithI18n(I18nOverrides{
+			EN:     LocaleOverrides{SiteName: "English Drive", BreadcrumbHomeText: "All Files"},
+			ZhHant: LocaleOverrides{SiteName: "繁體雲端硬碟"},
+		})
+
+	// Fallback language is zh-Hans when no cookie or Accept-Language matches.
+	r := httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/", nil)
+	r.Header.Set("Accept-Language", "fr-FR, de;q=0.8")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	for _, want := range []string{
+		`<html lang="zh-Hans">`,
+		`<a class="brand" href="/_/">默认站点</a>`,
+		`<a href="/_/">首页</a>`,
+		`<option value="zh-Hans" selected>简体中文</option>`,
+		`<script src="/assets/lang.js" defer></script>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Fallback zh-Hans HTML missing %s", want)
+		}
+	}
+
+	// Accept-Language selects zh-Hant with site_name override and built-in breadcrumb default.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/", nil)
+	r.Header.Set("Accept-Language", "en;q=0.5, zh-TW;q=0.9")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	for _, want := range []string{
+		`<html lang="zh-Hant">`,
+		`<a class="brand" href="/_/">繁體雲端硬碟</a>`,
+		`<a href="/_/">首頁</a>`,
+		`placeholder="搜尋目前目錄"`,
+		`<option value="zh-Hant" selected>繁體中文</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("zh-Hant HTML missing %s", want)
+		}
+	}
+
+	// Cookie overrides Accept-Language to English, including error page IIS status text.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/missing", nil)
+	r.Header.Set("Accept-Language", "zh-CN")
+	r.AddCookie(&http.Cookie{Name: langCookie, Value: "en"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	for _, want := range []string{
+		`<html lang="en">`,
+		`<title>Not Found · English Drive</title>`,
+		`<h1>Not Found</h1>`,
+		`<p>The requested item could not be found.</p>`,
+		`<a class="back-link" href="/_/">Back to root</a>`,
+		`<option value="en" selected>English</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("English error HTML missing %s", want)
+		}
+	}
+
+	// Traditional Chinese error page uses IIS-style status text.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/missing", nil)
+	r.AddCookie(&http.Cookie{Name: langCookie, Value: "zh-Hant"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if !strings.Contains(body, `<h1>找不到</h1>`) || !strings.Contains(body, `找不到請求的資源。`) {
+		t.Errorf("Unexpected zh-Hant 404 body: %s", body)
+	}
+
+	// English directory uses i18n.en breadcrumb_home_text override.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/", nil)
+	r.AddCookie(&http.Cookie{Name: langCookie, Value: "en"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `<a href="/_/">All Files</a>`) {
+		t.Errorf("English directory missing i18n breadcrumb override")
+	}
+
+	if w := request(h, "/assets/lang.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("/assets/lang.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }
 

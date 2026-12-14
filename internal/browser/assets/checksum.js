@@ -10,21 +10,25 @@
       continue;
     }
 
+    const labelCopy = button.dataset.labelCopy || button.textContent || 'Copy';
+    const labelCopied = button.dataset.labelCopied || 'Copied';
+    const labelFailed = button.dataset.labelCopyFailed || 'Copy failed';
+
     let timer = 0;
     button.hidden = false;
     button.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(content.textContent ?? '');
-        button.textContent = 'Copied';
+        button.textContent = labelCopied;
         clearTimeout(timer);
         timer = setTimeout(() => {
-          button.textContent = 'Copy';
+          button.textContent = labelCopy;
         }, 1600);
       } catch {
-        button.textContent = 'Copy failed';
+        button.textContent = labelFailed;
         clearTimeout(timer);
         timer = setTimeout(() => {
-          button.textContent = 'Copy';
+          button.textContent = labelCopy;
         }, 1600);
       }
     });

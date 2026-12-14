@@ -82,7 +82,21 @@ func run(ctx context.Context, args []string) error {
 			}).
 			WithPublicDir(cfg.Server.PublicDirectory).
 			WithStrictCSP(cfg.Server.StrictCSP).
-			WithDownloadDomains(cfg.Server.DownloadDomains),
+			WithDownloadDomains(cfg.Server.DownloadDomains).
+			WithI18n(browser.I18nOverrides{
+				EN: browser.LocaleOverrides{
+					SiteName:           cfg.I18n.EN.SiteName,
+					BreadcrumbHomeText: cfg.I18n.EN.BreadcrumbHomeText,
+				},
+				ZhHans: browser.LocaleOverrides{
+					SiteName:           cfg.I18n.ZhHans.SiteName,
+					BreadcrumbHomeText: cfg.I18n.ZhHans.BreadcrumbHomeText,
+				},
+				ZhHant: browser.LocaleOverrides{
+					SiteName:           cfg.I18n.ZhHant.SiteName,
+					BreadcrumbHomeText: cfg.I18n.ZhHant.BreadcrumbHomeText,
+				},
+			}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

@@ -1,22 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/lang.js" defer></script>
 </head>
 <body>
-  <header class="site-header">
-    <div class="shell"><a class="brand" href="/_/">{{.SiteName}}</a></div>
-  </header>
+  {{template "header" .}}
   <main class="shell error-page">
     <p class="error-code">HTTP {{.Status}}</p>
     <h1>{{.Title}}</h1>
     <p>{{.Message}}</p>
-    <a class="back-link" href="/_/">Back to root</a>
+    <a class="back-link" href="/_/">{{.T.BackToRoot}}</a>
   </main>
-  {{template "footer" .Footer}}
+  {{template "footer" .}}
 </body>
 </html>

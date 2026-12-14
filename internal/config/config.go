@@ -70,11 +70,23 @@ type UIConfig struct {
 	FooterABTestHintText  string `toml:"footer_abtest_hint_text"`
 }
 
+type I18nLocaleConfig struct {
+	SiteName           string `toml:"site_name"`
+	BreadcrumbHomeText string `toml:"breadcrumb_home_text"`
+}
+
+type I18nConfig struct {
+	EN     I18nLocaleConfig `toml:"en"`
+	ZhHans I18nLocaleConfig `toml:"zh-Hans"`
+	ZhHant I18nLocaleConfig `toml:"zh-Hant"`
+}
+
 type Config struct {
 	Server ServerConfig `toml:"server"`
 	Google GoogleConfig `toml:"google"`
 	Rules  RulesConfig  `toml:"rules"`
 	UI     UIConfig     `toml:"ui"`
+	I18n   I18nConfig   `toml:"i18n"`
 }
 
 func Load(args []string, help io.Writer) (Config, error) {
@@ -125,7 +137,7 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			TitleSeparator:        "·",
 			TitleHomeMode:         HomeTitleRootAndSite,
 			BreadcrumbHomeMode:    BreadcrumbRootCustom,
-			BreadcrumbHomeText:    "Home",
+			BreadcrumbHomeText:    "首页",
 			FilelistHeightFixed:   true,
 			FilelistSizeUnitSI:    true,
 			FilelistSizeMaxUnit:   SizeMaxUnitT,
@@ -165,6 +177,12 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		{"", "UI_FOOTER_CUSTOM_HTML", &cfg.UI.FooterCustomHTML, ""},
 		{"", "UI_FOOTER_CUSTOM_HTML_FILE", &cfg.UI.FooterCustomHTMLFile, ""},
 		{"", "UI_FOOTER_ABTEST_HINT_TEXT", &cfg.UI.FooterABTestHintText, ""},
+		{"", "I18N_EN_SITE_NAME", &cfg.I18n.EN.SiteName, ""},
+		{"", "I18N_EN_BREADCRUMB_HOME_TEXT", &cfg.I18n.EN.BreadcrumbHomeText, ""},
+		{"", "I18N_ZH_HANS_SITE_NAME", &cfg.I18n.ZhHans.SiteName, ""},
+		{"", "I18N_ZH_HANS_BREADCRUMB_HOME_TEXT", &cfg.I18n.ZhHans.BreadcrumbHomeText, ""},
+		{"", "I18N_ZH_HANT_SITE_NAME", &cfg.I18n.ZhHant.SiteName, ""},
+		{"", "I18N_ZH_HANT_BREADCRUMB_HOME_TEXT", &cfg.I18n.ZhHant.BreadcrumbHomeText, ""},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -234,6 +252,10 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	}
 	cfg.UI.FooterABTestHintText = strings.TrimSpace(cfg.UI.FooterABTestHintText)
 	cfg.UI.FilelistSizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.FilelistSizeMaxUnit))
+	for _, locale := range []*I18nLocaleConfig{&cfg.I18n.EN, &cfg.I18n.ZhHans, &cfg.I18n.ZhHant} {
+		locale.SiteName = strings.TrimSpace(locale.SiteName)
+		locale.BreadcrumbHomeText = strings.TrimSpace(locale.BreadcrumbHomeText)
+	}
 	decodedSeparator, err := decodeUnicodeEscapes(cfg.UI.TitleSeparator)
 	if err != nil {
 		return Config{}, err
