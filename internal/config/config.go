@@ -35,8 +35,10 @@ const (
 )
 
 type FooterConfig struct {
-	ShowDebug bool   `toml:"show_debug"`
-	ABVersion string `toml:"-"`
+	ShowDebug          bool   `toml:"show_debug"`
+	CustomHTML         string `toml:"custom_html"`
+	ABVersion          string `toml:"-"`
+	AllowUnsafeScripts bool   `toml:"-"`
 }
 
 type UIConfig struct {
@@ -135,6 +137,7 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		{"listen", "LISTEN", &cfg.Listen, cli.Listen},
 		{"google-export", "GOOGLE_EXPORT", &cfg.GoogleExport, cli.GoogleExport},
 		{"", "SITE_NAME", &cfg.SiteName, ""},
+		{"", "FOOTER_CUSTOM_HTML", &cfg.Footer.CustomHTML, ""},
 		{"", "UI_SIZE_UNIT", &cfg.UI.SizeUnit, ""},
 		{"", "UI_SIZE_MAX_UNIT", &cfg.UI.SizeMaxUnit, ""},
 		{"", "UI_HOME_TITLE_MODE", &cfg.UI.HomeTitleMode, ""},
@@ -176,6 +179,13 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	}
 	if value, ok := env("DRIVEBROWSER_AB_VERSION"); ok {
 		cfg.Footer.ABVersion = strings.TrimSpace(value)
+	}
+	if value, ok := env("DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS"); ok {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, errors.New("DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS must be a boolean")
+		}
+		cfg.Footer.AllowUnsafeScripts = parsed
 	}
 	if value, ok := env("DRIVEBROWSER_UI_SIZE_PRECISION"); ok {
 		parsed, err := strconv.Atoi(value)

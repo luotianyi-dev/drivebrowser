@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"io"
 	"mime"
 	"net/http"
@@ -913,6 +914,39 @@ func TestEntryIcons(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("Directory HTML missing %s", want)
 		}
+	}
+}
+
+func TestFooterCustomHTMLAndCSP(t *testing.T) {
+	custom := template.HTML(`<p class="disclaimer">Demo notice</p><script src="https://stats.example/a.js" defer></script>`)
+	strictHandler := New(fixture(), "Drivebrowser", nil, nil, true, Footer{
+		CustomHTML: custom,
+	})
+	for _, target := range []string{"/_/", "/_/missing"} {
+		w := request(strictHandler, target, "")
+		if got := w.Header().Get("Content-Security-Policy"); got != strictCSP {
+			t.Errorf("%s strict CSP = %q, want %q", target, got, strictCSP)
+		}
+		if !strings.Contains(w.Body.String(), `<div class="footer-custom">`+string(custom)+`</div>`) {
+			t.Errorf("%s missing custom footer HTML: %s", target, w.Body.String())
+		}
+	}
+
+	relaxedHandler := New(fixture(), "Drivebrowser", nil, nil, true, Footer{
+		CustomHTML:         custom,
+		AllowUnsafeScripts: true,
+	})
+	w := request(relaxedHandler, "/_/", "")
+	gotCSP := w.Header().Get("Content-Security-Policy")
+	if gotCSP != unsafeScriptsCSP || !strings.Contains(gotCSP, "'unsafe-inline'") || !strings.Contains(gotCSP, "frame-ancestors 'none'") {
+		t.Errorf("Relaxed CSP = %q, want %q", gotCSP, unsafeScriptsCSP)
+	}
+
+	whitespaceHandler := New(fixture(), "Drivebrowser", nil, nil, true, Footer{
+		CustomHTML: "   \n\t  ",
+	})
+	if strings.Contains(request(whitespaceHandler, "/_/", "").Body.String(), "<footer") {
+		t.Error("Whitespace-only custom HTML should not render an empty footer")
 	}
 }
 

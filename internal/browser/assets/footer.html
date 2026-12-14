@@ -2,17 +2,24 @@
 {{if .HasContent}}
 <footer class="site-footer">
   <div class="shell footer-inner">
-    {{if .Version}}
-    <div class="footer-meta">
-      <span>{{.Version}}</span>
-      {{if .ShowDebug}}
-        {{if and .ShowCommit .Commit}}<span>commit {{.Commit}}</span>{{end}}
-        {{if .BuildTime}}<span>built {{.BuildTime}}</span>{{end}}
-        {{if .GoVersion}}<span>{{.GoVersion}}</span>{{end}}
+    {{if or .Version .ABVersion}}
+    <div class="footer-row">
+      {{if .Version}}
+      <div class="footer-meta">
+        <span>{{.Version}}</span>
+        {{if .ShowDebug}}
+          {{if and .ShowCommit .Commit}}<span>commit {{.Commit}}</span>{{end}}
+          {{if .BuildTime}}<span>built {{.BuildTime}}</span>{{end}}
+          {{if .GoVersion}}<span>{{.GoVersion}}</span>{{end}}
+        {{end}}
+      </div>
       {{end}}
+      {{if .ABVersion}}<span class="footer-ab" data-ab-version>{{.ABVersion}}</span>{{end}}
     </div>
     {{end}}
-    {{if .ABVersion}}<span class="footer-ab" data-ab-version>{{.ABVersion}}</span>{{end}}
+    {{if .HasCustomHTML}}
+    <div class="footer-custom">{{.CustomHTML}}</div>
+    {{end}}
   </div>
 </footer>
 {{end}}

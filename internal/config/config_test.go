@@ -93,7 +93,8 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 		{"--show-debug=true"}, {"--footer-show-debug=true"}, {"--ab-version=canary"},
 		{"--size-unit=si"}, {"--ui-size-unit=si"}, {"--size-max-unit=G"}, {"--size-precision=2"},
 		{"--home-title-mode=site"}, {"--title-separator=|"}, {"--breadcrumb-root-mode=site"}, {"--breadcrumb-root-text=Root"},
-		{"--fixed-row-height=false"},
+		{"--fixed-row-height=false"}, {"--custom-html=<p>x</p>"}, {"--footer-custom-html=<p>x</p>"},
+		{"--allow-unsafe-scripts=true"}, {"--footer-allow-unsafe-scripts=true"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -330,5 +331,52 @@ fixed_row_height = false
 		if _, err := load([]string{"--config", path}, io.Discard, lookup); err == nil || !strings.Contains(err.Error(), "DRIVEBROWSER_UI_FIXED_ROW_HEIGHT") {
 			t.Errorf("Expected error for DRIVEBROWSER_UI_FIXED_ROW_HEIGHT=%q, got %v", bad, err)
 		}
+	}
+}
+
+func TestFooterCustomHTMLConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "footer.toml")
+	data := `service_account_base64 = "e30="
+root_folder_id = "root"
+
+[footer]
+custom_html = "<p>Legal notice</p>"
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Footer.CustomHTML != "<p>Legal notice</p>" || cfg.Footer.AllowUnsafeScripts {
+		t.Fatalf("Unexpected footer config from TOML: %+v", cfg.Footer)
+	}
+
+	env["DRIVEBROWSER_FOOTER_CUSTOM_HTML"] = `<script src="https://stats.example/s.js"></script>`
+	env["DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS"] = "true"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil || cfg.Footer.CustomHTML != `<script src="https://stats.example/s.js"></script>` || !cfg.Footer.AllowUnsafeScripts {
+		t.Fatalf("Expected env override for footer config, got %+v, %v", cfg.Footer, err)
+	}
+
+	for _, bad := range []string{"yes", ""} {
+		env["DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS"] = bad
+		if _, err := load([]string{"--config", path}, io.Discard, lookup); err == nil || !strings.Contains(err.Error(), "DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS") {
+			t.Errorf("Expected error for DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS=%q, got %v", bad, err)
+		}
+	}
+	delete(env, "DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS")
+
+	badTOML := filepath.Join(dir, "bad-footer.toml")
+	if err := os.WriteFile(badTOML, []byte("service_account_base64 = \"e30=\"\nroot_folder_id = \"root\"\n[footer]\nallow_unsafe_scripts = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load([]string{"--config", badTOML}, io.Discard, lookup); err == nil {
+		t.Error("Expected allow_unsafe_scripts in TOML [footer] to be rejected")
 	}
 }

@@ -18,7 +18,12 @@ import (
 	"google.golang.org/api/googleapi"
 )
 
-const schemaPath = "/schema/fs-content"
+const (
+	schemaPath = "/schema/fs-content"
+
+	strictCSP        = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+	unsafeScriptsCSP = "default-src 'self' https: http:; style-src 'self' 'unsafe-inline' https: http:; script-src 'self' 'unsafe-inline' https: http:; img-src 'self' data: https: http:; connect-src 'self' https: http:; base-uri 'none'; frame-ancestors 'none'"
+)
 
 //go:embed assets/*
 var assets embed.FS
@@ -42,17 +47,23 @@ func readAsset(name string) []byte {
 }
 
 type Footer struct {
-	Version    string
-	Commit     string
-	ShowCommit bool
-	BuildTime  string
-	GoVersion  string
-	ShowDebug  bool
-	ABVersion  string
+	Version            string
+	Commit             string
+	ShowCommit         bool
+	BuildTime          string
+	GoVersion          string
+	ShowDebug          bool
+	ABVersion          string
+	CustomHTML         template.HTML
+	AllowUnsafeScripts bool
 }
 
 func (f Footer) HasContent() bool {
-	return f.Version != "" || f.ABVersion != ""
+	return f.Version != "" || f.ABVersion != "" || f.HasCustomHTML()
+}
+
+func (f Footer) HasCustomHTML() bool {
+	return strings.TrimSpace(string(f.CustomHTML)) != ""
 }
 
 type UI struct {
@@ -124,7 +135,11 @@ func (h *Handler) WithUI(ui UI) *Handler {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+	csp := strictCSP
+	if h.footer.AllowUnsafeScripts {
+		csp = unsafeScriptsCSP
+	}
+	w.Header().Set("Content-Security-Policy", csp)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		h.writeError(w, r, http.StatusMethodNotAllowed, "This service only supports GET and HEAD requests.")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"html/template"
 	"log/slog"
 	"net"
 	"net/http"
@@ -49,13 +50,15 @@ func run(ctx context.Context, args []string) error {
 	}
 	info := buildinfo.Current()
 	footer := browser.Footer{
-		Version:    info.Version,
-		Commit:     info.Commit,
-		ShowCommit: info.IsTag,
-		BuildTime:  info.BuildTime,
-		GoVersion:  info.GoVersion,
-		ShowDebug:  cfg.Footer.ShowDebug,
-		ABVersion:  cfg.Footer.ABVersion,
+		Version:            info.Version,
+		Commit:             info.Commit,
+		ShowCommit:         info.IsTag,
+		BuildTime:          info.BuildTime,
+		GoVersion:          info.GoVersion,
+		ShowDebug:          cfg.Footer.ShowDebug,
+		ABVersion:          cfg.Footer.ABVersion,
+		CustomHTML:         template.HTML(cfg.Footer.CustomHTML),
+		AllowUnsafeScripts: cfg.Footer.AllowUnsafeScripts,
 	}
 	server := &http.Server{
 		Handler: browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer).WithUI(browser.UI{
