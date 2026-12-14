@@ -1,7 +1,0 @@
-# drivebrowser
-
-This site publishes a read-only Google Drive directory listing via drivebrowser.
-
-- Browse directories at `/_/`
-- Request JSON directory listings with `Accept: application/prs.drivebrowser-fs-content+json`
-- View the directory JSON Schema at `/schema/fs-content`

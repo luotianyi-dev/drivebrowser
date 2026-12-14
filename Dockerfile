@@ -23,8 +23,8 @@ FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=builder /out/drivebrowser /usr/local/bin/drivebrowser
 
-ENV DRIVEBROWSER_LISTEN=0.0.0.0:8080
-EXPOSE 8080
+ENV DRIVEBROWSER_LISTEN=0.0.0.0:6742
+EXPOSE 6742
 
 USER nonroot:nonroot
 ENTRYPOINT ["/usr/local/bin/drivebrowser"]

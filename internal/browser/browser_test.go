@@ -741,15 +741,15 @@ func TestUIHomeTitleAndSeparator(t *testing.T) {
 		wantHeading   string
 	}{
 		{
-			name:          "root_and_site_home",
-			ui:            UI{HomeTitleMode: "root_and_site", TitleSeparator: "|"},
+			name:          "default_home",
+			ui:            UI{HomeTitleMode: "default", TitleSeparator: "|"},
 			path:          "/_/",
 			wantPageTitle: "<title>Team Drive | Site &lt;Name&gt;</title>",
 			wantHeading:   "<h1>Team Drive</h1>",
 		},
 		{
 			name:          "site_home",
-			ui:            UI{HomeTitleMode: "site", TitleSeparator: "|"},
+			ui:            UI{HomeTitleMode: "site_name", TitleSeparator: "|"},
 			path:          "/_/",
 			wantPageTitle: "<title>Site &lt;Name&gt;</title>",
 			wantHeading:   "<h1>Site &lt;Name&gt;</h1>",
@@ -763,7 +763,7 @@ func TestUIHomeTitleAndSeparator(t *testing.T) {
 		},
 		{
 			name:          "subdirectory_escaped_separator",
-			ui:            UI{HomeTitleMode: "site", TitleSeparator: "& >"},
+			ui:            UI{HomeTitleMode: "site_name", TitleSeparator: "& >"},
 			path:          "/_/public%20space/",
 			wantPageTitle: "<title>public space &amp; &gt; Site &lt;Name&gt;</title>",
 			wantHeading:   "<h1>public space</h1>",
@@ -935,9 +935,8 @@ func TestFooterCustomHTMLAndCSP(t *testing.T) {
 	}
 
 	relaxedHandler := New(fixture(), "Drivebrowser", nil, nil, true, Footer{
-		CustomHTML:         custom,
-		AllowUnsafeScripts: true,
-	})
+		CustomHTML: custom,
+	}).WithStrictCSP(false)
 	w := request(relaxedHandler, "/_/", "")
 	gotCSP := w.Header().Get("Content-Security-Policy")
 	if gotCSP != unsafeScriptsCSP || !strings.Contains(gotCSP, "'unsafe-inline'") || !strings.Contains(gotCSP, "frame-ancestors 'none'") {
@@ -955,11 +954,11 @@ func TestFooterCustomHTMLAndCSP(t *testing.T) {
 func TestPublicStaticFilesAndFallback(t *testing.T) {
 	// Default embedded fallback without configured publicDir.
 	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
-	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "User-agent: *") {
+	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || w.Body.String() != "User-agent: *\nDisallow: /\n" {
 		t.Fatalf("Default /robots.txt failed: HTTP %d, %q", w.Code, w.Body.String())
 	}
-	if w := request(h, "/llms.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "drivebrowser") {
-		t.Fatalf("Default /llms.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	if w := request(h, "/llms.txt", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("Default /llms.txt should not exist, got HTTP %d", w.Code)
 	}
 	if w := request(h, "/favicon.svg", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "image/svg+xml") {
 		t.Fatalf("Default /favicon.svg failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
@@ -976,7 +975,7 @@ func TestPublicStaticFilesAndFallback(t *testing.T) {
 	}
 	publicDir := filepath.Join(outer, "public")
 	for rel, content := range map[string]string{
-		"robots.txt":        "User-agent: *\nDisallow: /\n",
+		"robots.txt":        "User-agent: *\nAllow: /\n",
 		"custom.txt":        "hello public",
 		"nested/info.txt":   "nested info",
 		"assets/style.css":  "/* hijacked */",
@@ -1000,7 +999,7 @@ func TestPublicStaticFilesAndFallback(t *testing.T) {
 	}
 
 	h = New(fixture(), "Drivebrowser", nil, nil, true, Footer{}).WithPublicDir(publicDir)
-	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Disallow: /") {
+	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Allow: /") {
 		t.Fatalf("External /robots.txt override failed: HTTP %d, %q", w.Code, w.Body.String())
 	}
 	if w := request(h, "/custom.txt", ""); w.Code != http.StatusOK || w.Body.String() != "hello public" {
@@ -1010,8 +1009,8 @@ func TestPublicStaticFilesAndFallback(t *testing.T) {
 		t.Fatalf("External /nested/info.txt failed: HTTP %d, %q", w.Code, w.Body.String())
 	}
 	// Fallback for file not overridden in publicDir.
-	if w := request(h, "/llms.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "drivebrowser") {
-		t.Fatalf("Fallback /llms.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	if w := request(h, "/favicon.svg", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "image/svg+xml") {
+		t.Fatalf("Fallback /favicon.svg failed: HTTP %d", w.Code)
 	}
 
 	// Runtime modification and deletion fallback without recreating Handler.
@@ -1024,7 +1023,7 @@ func TestPublicStaticFilesAndFallback(t *testing.T) {
 	if err := os.Remove(filepath.Join(publicDir, "robots.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Allow: /") {
+	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || w.Body.String() != "User-agent: *\nDisallow: /\n" {
 		t.Fatalf("Fallback after deleting /robots.txt failed: HTTP %d, %q", w.Code, w.Body.String())
 	}
 

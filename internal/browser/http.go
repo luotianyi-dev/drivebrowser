@@ -48,15 +48,14 @@ func readAsset(name string) []byte {
 }
 
 type Footer struct {
-	Version            string
-	Commit             string
-	ShowCommit         bool
-	BuildTime          string
-	GoVersion          string
-	ShowDebug          bool
-	ABVersion          string
-	CustomHTML         template.HTML
-	AllowUnsafeScripts bool
+	Version    string
+	Commit     string
+	ShowCommit bool
+	BuildTime  string
+	GoVersion  string
+	ShowDebug  bool
+	ABVersion  string
+	CustomHTML template.HTML
 }
 
 func (f Footer) HasContent() bool {
@@ -83,7 +82,7 @@ func DefaultUI() UI {
 		SizeUnit:           "iec",
 		SizeMaxUnit:        "T",
 		SizePrecision:      2,
-		HomeTitleMode:      "root_and_site",
+		HomeTitleMode:      "default",
 		TitleSeparator:     "·",
 		BreadcrumbRootMode: "custom",
 		BreadcrumbRootText: "Home",
@@ -100,10 +99,11 @@ type Handler struct {
 	footer       Footer
 	ui           UI
 	publicDir    string
+	strictCSP    bool
 }
 
 func New(drive Drive, siteName string, mask, disallow []string, officeExport bool, footer Footer) *Handler {
-	return &Handler{drive: drive, siteName: siteName, mask: mask, disallow: disallow, officeExport: officeExport, footer: footer, ui: DefaultUI()}
+	return &Handler{drive: drive, siteName: siteName, mask: mask, disallow: disallow, officeExport: officeExport, footer: footer, ui: DefaultUI(), strictCSP: true}
 }
 
 func (h *Handler) WithUI(ui UI) *Handler {
@@ -140,10 +140,15 @@ func (h *Handler) WithPublicDir(dir string) *Handler {
 	return h
 }
 
+func (h *Handler) WithStrictCSP(strict bool) *Handler {
+	h.strictCSP = strict
+	return h
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	csp := strictCSP
-	if h.footer.AllowUnsafeScripts {
+	if !h.strictCSP {
 		csp = unsafeScriptsCSP
 	}
 	w.Header().Set("Content-Security-Policy", csp)
@@ -307,7 +312,7 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	var heading, pageTitle string
 	if len(names) == 0 {
 		switch h.ui.HomeTitleMode {
-		case "site":
+		case "site_name":
 			heading = h.siteName
 			pageTitle = h.siteName
 		case "root":

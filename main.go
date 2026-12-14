@@ -37,40 +37,51 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	customFooterHTML, err := cfg.FooterCustomHTML()
+	if err != nil {
+		clear(credentials)
+		return err
+	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
-	drive, err := gdrive.New(startup, credentials, cfg.ImpersonateUser, cfg.RootFolderID)
+	drive, err := gdrive.New(startup, credentials, cfg.Google.ImpersonateUser, cfg.Google.RootFolderID)
 	cancel()
 	clear(credentials)
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", cfg.Listen)
+	listener, err := net.Listen("tcp", cfg.Server.Listen)
 	if err != nil {
 		return err
 	}
 	info := buildinfo.Current()
 	footer := browser.Footer{
-		Version:            info.Version,
-		Commit:             info.Commit,
-		ShowCommit:         info.IsTag,
-		BuildTime:          info.BuildTime,
-		GoVersion:          info.GoVersion,
-		ShowDebug:          cfg.Footer.ShowDebug,
-		ABVersion:          cfg.Footer.ABVersion,
-		CustomHTML:         template.HTML(cfg.Footer.CustomHTML),
-		AllowUnsafeScripts: cfg.Footer.AllowUnsafeScripts,
+		Version:    info.Version,
+		Commit:     info.Commit,
+		ShowCommit: info.IsTag,
+		BuildTime:  info.BuildTime,
+		GoVersion:  info.GoVersion,
+		ShowDebug:  cfg.UI.FooterShowDebugInfo,
+		ABVersion:  cfg.UI.FooterABTestHintText,
+		CustomHTML: template.HTML(customFooterHTML),
+	}
+	sizeUnit := "iec"
+	if cfg.UI.FilelistSizeUnitSI {
+		sizeUnit = "si"
 	}
 	server := &http.Server{
-		Handler: browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer).WithUI(browser.UI{
-			SizeUnit:           cfg.UI.SizeUnit,
-			SizeMaxUnit:        cfg.UI.SizeMaxUnit,
-			SizePrecision:      cfg.UI.SizePrecision,
-			HomeTitleMode:      cfg.UI.HomeTitleMode,
-			TitleSeparator:     cfg.UI.TitleSeparator,
-			BreadcrumbRootMode: cfg.UI.BreadcrumbRootMode,
-			BreadcrumbRootText: cfg.UI.BreadcrumbRootText,
-			FixedRowHeight:     cfg.UI.FixedRowHeight,
-		}).WithPublicDir(cfg.Public.Dir),
+		Handler: browser.New(drive, cfg.UI.SiteName, cfg.Rules.Mask, cfg.Rules.Disallow, cfg.Google.NativeExport == config.ExportOffice, footer).
+			WithUI(browser.UI{
+				SizeUnit:           sizeUnit,
+				SizeMaxUnit:        cfg.UI.FilelistSizeMaxUnit,
+				SizePrecision:      cfg.UI.FilelistSizePrecision,
+				HomeTitleMode:      cfg.UI.TitleHomeMode,
+				TitleSeparator:     cfg.UI.TitleSeparator,
+				BreadcrumbRootMode: cfg.UI.BreadcrumbHomeMode,
+				BreadcrumbRootText: cfg.UI.BreadcrumbHomeText,
+				FixedRowHeight:     cfg.UI.FilelistHeightFixed,
+			}).
+			WithPublicDir(cfg.Server.PublicDirectory).
+			WithStrictCSP(cfg.Server.StrictCSP),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

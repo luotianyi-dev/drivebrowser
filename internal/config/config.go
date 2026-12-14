@@ -21,54 +21,57 @@ const (
 	ExportOffice   = "office"
 	ExportDisabled = "disabled"
 
-	SizeUnitIEC          = "iec"
-	SizeUnitSI           = "si"
 	SizeMaxUnitG         = "G"
 	SizeMaxUnitT         = "T"
 	SizeMaxUnitP         = "P"
-	HomeTitleSite        = "site"
+	HomeTitleSite        = "site_name"
 	HomeTitleRoot        = "root"
-	HomeTitleRootAndSite = "root_and_site"
+	HomeTitleRootAndSite = "default"
 	BreadcrumbRootCustom = "custom"
 	BreadcrumbRootSite   = "site"
 	BreadcrumbRootFolder = "root"
 )
 
-type FooterConfig struct {
-	ShowDebug          bool   `toml:"show_debug"`
-	CustomHTML         string `toml:"custom_html"`
-	ABVersion          string `toml:"-"`
-	AllowUnsafeScripts bool   `toml:"-"`
+type ServerConfig struct {
+	Listen          string `toml:"listen"`
+	PublicDirectory string `toml:"public_directory"`
+	StrictCSP       bool   `toml:"strict_csp"`
+}
+
+type GoogleConfig struct {
+	ServiceAccountFile   string `toml:"service_account_file"`
+	ServiceAccountBase64 string `toml:"service_account_base64"`
+	ImpersonateUser      string `toml:"impersonate_user"`
+	RootFolderID         string `toml:"root_folder_id"`
+	NativeExport         string `toml:"native_export"`
+}
+
+type RulesConfig struct {
+	Mask     []string `toml:"mask"`
+	Disallow []string `toml:"disallow"`
 }
 
 type UIConfig struct {
-	SizeUnit           string `toml:"size_unit"`
-	SizeMaxUnit        string `toml:"size_max_unit"`
-	SizePrecision      int    `toml:"size_precision"`
-	HomeTitleMode      string `toml:"home_title_mode"`
-	TitleSeparator     string `toml:"title_separator"`
-	BreadcrumbRootMode string `toml:"breadcrumb_root_mode"`
-	BreadcrumbRootText string `toml:"breadcrumb_root_text"`
-	FixedRowHeight     bool   `toml:"fixed_row_height"`
-}
-
-type PublicConfig struct {
-	Dir string `toml:"dir"`
+	SiteName              string `toml:"site_name"`
+	TitleSeparator        string `toml:"title_separator"`
+	TitleHomeMode         string `toml:"title_home_mode"`
+	BreadcrumbHomeMode    string `toml:"breadcrumb_home_mode"`
+	BreadcrumbHomeText    string `toml:"breadcrumb_home_text"`
+	FilelistHeightFixed   bool   `toml:"filelist_height_fixed"`
+	FilelistSizeUnitSI    bool   `toml:"filelist_size_unit_si"`
+	FilelistSizeMaxUnit   string `toml:"filelist_size_max_unit"`
+	FilelistSizePrecision int    `toml:"filelist_size_precision"`
+	FooterShowDebugInfo   bool   `toml:"footer_show_debug_info"`
+	FooterCustomHTML      string `toml:"footer_custom_html"`
+	FooterCustomHTMLFile  string `toml:"footer_custom_html_file"`
+	FooterABTestHintText  string `toml:"footer_abtest_hint_text"`
 }
 
 type Config struct {
-	ServiceAccountFile   string       `toml:"service_account_file"`
-	ServiceAccountBase64 string       `toml:"service_account_base64"`
-	RootFolderID         string       `toml:"root_folder_id"`
-	ImpersonateUser      string       `toml:"impersonate_user"`
-	Listen               string       `toml:"listen"`
-	Mask                 []string     `toml:"mask"`
-	Disallow             []string     `toml:"disallow"`
-	GoogleExport         string       `toml:"google_export"`
-	SiteName             string       `toml:"site_name"`
-	Footer               FooterConfig `toml:"footer"`
-	UI                   UIConfig     `toml:"ui"`
-	Public               PublicConfig `toml:"public"`
+	Server ServerConfig `toml:"server"`
+	Google GoogleConfig `toml:"google"`
+	Rules  RulesConfig  `toml:"rules"`
+	UI     UIConfig     `toml:"ui"`
 }
 
 func Load(args []string, help io.Writer) (Config, error) {
@@ -81,13 +84,15 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	flags := flag.NewFlagSet("drivebrowser", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&configPath, "config", "", "path to the TOML configuration file")
-	flags.StringVar(&cli.ServiceAccountFile, "service-account-file", "", "path to the Service Account JSON file")
-	flags.StringVar(&cli.RootFolderID, "root-folder-id", "", "Google Drive root folder ID")
-	flags.StringVar(&cli.ImpersonateUser, "impersonate-user", "", "Google Workspace user email to impersonate")
-	flags.StringVar(&cli.Listen, "listen", "", "address to listen on (default 127.0.0.1:8080)")
-	flags.StringVar(&cli.GoogleExport, "google-export", "", "native document export mode: office or disabled (default office)")
-	flags.Func("mask", "hide a root-relative glob (repeatable, empty to clear)", appendRule(&cli.Mask))
-	flags.Func("disallow", "prohibit a root-relative glob (repeatable, empty to clear)", appendRule(&cli.Disallow))
+	flags.StringVar(&cli.Server.Listen, "listen", "", "address to listen on (default 127.0.0.1:6742)")
+	flags.StringVar(&cli.Server.PublicDirectory, "public-directory", "", "directory of public static files to serve at runtime")
+	flags.BoolVar(&cli.Server.StrictCSP, "strict-csp", true, "enable strict Content-Security-Policy (default true)")
+	flags.StringVar(&cli.Google.ServiceAccountFile, "service-account-file", "", "path to the Service Account JSON file")
+	flags.StringVar(&cli.Google.ImpersonateUser, "impersonate-user", "", "Google Workspace user email to impersonate")
+	flags.StringVar(&cli.Google.RootFolderID, "root-folder-id", "", "Google Drive root folder ID")
+	flags.StringVar(&cli.Google.NativeExport, "native-export", "", "native document export mode: office or disabled (default office)")
+	flags.Func("mask", "hide a root-relative glob (repeatable, empty to clear)", appendRule(&cli.Rules.Mask))
+	flags.Func("disallow", "prohibit a root-relative glob (repeatable, empty to clear)", appendRule(&cli.Rules.Disallow))
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			flags.SetOutput(help)
@@ -104,18 +109,23 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
 	cfg := Config{
-		Listen:       "127.0.0.1:8080",
-		GoogleExport: ExportOffice,
-		SiteName:     "drivebrowser",
+		Server: ServerConfig{
+			Listen:    "127.0.0.1:6742",
+			StrictCSP: true,
+		},
+		Google: GoogleConfig{
+			NativeExport: ExportOffice,
+		},
 		UI: UIConfig{
-			SizeUnit:           SizeUnitIEC,
-			SizeMaxUnit:        SizeMaxUnitT,
-			SizePrecision:      2,
-			HomeTitleMode:      HomeTitleRootAndSite,
-			TitleSeparator:     "·",
-			BreadcrumbRootMode: BreadcrumbRootCustom,
-			BreadcrumbRootText: "Home",
-			FixedRowHeight:     true,
+			SiteName:              "drivebrowser",
+			TitleSeparator:        "·",
+			TitleHomeMode:         HomeTitleRootAndSite,
+			BreadcrumbHomeMode:    BreadcrumbRootCustom,
+			BreadcrumbHomeText:    "Home",
+			FilelistHeightFixed:   true,
+			FilelistSizeUnitSI:    true,
+			FilelistSizeMaxUnit:   SizeMaxUnitT,
+			FilelistSizePrecision: 2,
 		},
 	}
 	path, explicit := env("DRIVEBROWSER_CONFIG")
@@ -135,21 +145,22 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		dst  *string
 		cli  string
 	}{
-		{"service-account-file", "SERVICE_ACCOUNT_FILE", &cfg.ServiceAccountFile, cli.ServiceAccountFile},
-		{"", "SERVICE_ACCOUNT_BASE64", &cfg.ServiceAccountBase64, ""},
-		{"root-folder-id", "ROOT_FOLDER_ID", &cfg.RootFolderID, cli.RootFolderID},
-		{"impersonate-user", "IMPERSONATE_USER", &cfg.ImpersonateUser, cli.ImpersonateUser},
-		{"listen", "LISTEN", &cfg.Listen, cli.Listen},
-		{"google-export", "GOOGLE_EXPORT", &cfg.GoogleExport, cli.GoogleExport},
-		{"", "SITE_NAME", &cfg.SiteName, ""},
-		{"", "FOOTER_CUSTOM_HTML", &cfg.Footer.CustomHTML, ""},
-		{"", "UI_SIZE_UNIT", &cfg.UI.SizeUnit, ""},
-		{"", "UI_SIZE_MAX_UNIT", &cfg.UI.SizeMaxUnit, ""},
-		{"", "UI_HOME_TITLE_MODE", &cfg.UI.HomeTitleMode, ""},
+		{"listen", "LISTEN", &cfg.Server.Listen, cli.Server.Listen},
+		{"public-directory", "PUBLIC_DIRECTORY", &cfg.Server.PublicDirectory, cli.Server.PublicDirectory},
+		{"service-account-file", "SERVICE_ACCOUNT_FILE", &cfg.Google.ServiceAccountFile, cli.Google.ServiceAccountFile},
+		{"", "SERVICE_ACCOUNT_BASE64", &cfg.Google.ServiceAccountBase64, ""},
+		{"impersonate-user", "IMPERSONATE_USER", &cfg.Google.ImpersonateUser, cli.Google.ImpersonateUser},
+		{"root-folder-id", "ROOT_FOLDER_ID", &cfg.Google.RootFolderID, cli.Google.RootFolderID},
+		{"native-export", "NATIVE_EXPORT", &cfg.Google.NativeExport, cli.Google.NativeExport},
+		{"", "UI_SITE_NAME", &cfg.UI.SiteName, ""},
 		{"", "UI_TITLE_SEPARATOR", &cfg.UI.TitleSeparator, ""},
-		{"", "UI_BREADCRUMB_ROOT_MODE", &cfg.UI.BreadcrumbRootMode, ""},
-		{"", "UI_BREADCRUMB_ROOT_TEXT", &cfg.UI.BreadcrumbRootText, ""},
-		{"", "PUBLIC_DIR", &cfg.Public.Dir, ""},
+		{"", "UI_TITLE_HOME_MODE", &cfg.UI.TitleHomeMode, ""},
+		{"", "UI_BREADCRUMB_HOME_MODE", &cfg.UI.BreadcrumbHomeMode, ""},
+		{"", "UI_BREADCRUMB_HOME_TEXT", &cfg.UI.BreadcrumbHomeText, ""},
+		{"", "UI_FILELIST_SIZE_MAX_UNIT", &cfg.UI.FilelistSizeMaxUnit, ""},
+		{"", "UI_FOOTER_CUSTOM_HTML", &cfg.UI.FooterCustomHTML, ""},
+		{"", "UI_FOOTER_CUSTOM_HTML_FILE", &cfg.UI.FooterCustomHTMLFile, ""},
+		{"", "UI_FOOTER_ABTEST_HINT_TEXT", &cfg.UI.FooterABTestHintText, ""},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -157,14 +168,23 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			*field.dst = value
 		}
 	}
+	if set["strict-csp"] {
+		cfg.Server.StrictCSP = cli.Server.StrictCSP
+	} else if value, ok := env("DRIVEBROWSER_STRICT_CSP"); ok {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, errors.New("DRIVEBROWSER_STRICT_CSP must be a boolean")
+		}
+		cfg.Server.StrictCSP = parsed
+	}
 	for _, field := range []struct {
 		name string
 		env  string
 		dst  *[]string
 		cli  []string
 	}{
-		{"mask", "DRIVEBROWSER_MASK", &cfg.Mask, cli.Mask},
-		{"disallow", "DRIVEBROWSER_DISALLOW", &cfg.Disallow, cli.Disallow},
+		{"mask", "DRIVEBROWSER_MASK", &cfg.Rules.Mask, cli.Rules.Mask},
+		{"disallow", "DRIVEBROWSER_DISALLOW", &cfg.Rules.Disallow, cli.Rules.Disallow},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -176,38 +196,31 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			*field.dst = rules
 		}
 	}
-	if value, ok := env("DRIVEBROWSER_FOOTER_SHOW_DEBUG"); ok {
-		parsed, err := strconv.ParseBool(value)
-		if err != nil {
-			return Config{}, errors.New("DRIVEBROWSER_FOOTER_SHOW_DEBUG must be a boolean")
+	for _, field := range []struct {
+		env string
+		dst *bool
+	}{
+		{"DRIVEBROWSER_UI_FILELIST_HEIGHT_FIXED", &cfg.UI.FilelistHeightFixed},
+		{"DRIVEBROWSER_UI_FILELIST_SIZE_UNIT_SI", &cfg.UI.FilelistSizeUnitSI},
+		{"DRIVEBROWSER_UI_FOOTER_SHOW_DEBUG_INFO", &cfg.UI.FooterShowDebugInfo},
+	} {
+		if value, ok := env(field.env); ok {
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("%s must be a boolean", field.env)
+			}
+			*field.dst = parsed
 		}
-		cfg.Footer.ShowDebug = parsed
 	}
-	if value, ok := env("DRIVEBROWSER_AB_VERSION"); ok {
-		cfg.Footer.ABVersion = strings.TrimSpace(value)
-	}
-	if value, ok := env("DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS"); ok {
-		parsed, err := strconv.ParseBool(value)
-		if err != nil {
-			return Config{}, errors.New("DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS must be a boolean")
-		}
-		cfg.Footer.AllowUnsafeScripts = parsed
-	}
-	if value, ok := env("DRIVEBROWSER_UI_SIZE_PRECISION"); ok {
+	if value, ok := env("DRIVEBROWSER_UI_FILELIST_SIZE_PRECISION"); ok {
 		parsed, err := strconv.Atoi(value)
 		if err != nil {
-			return Config{}, errors.New("DRIVEBROWSER_UI_SIZE_PRECISION must be an integer")
+			return Config{}, errors.New("DRIVEBROWSER_UI_FILELIST_SIZE_PRECISION must be an integer")
 		}
-		cfg.UI.SizePrecision = parsed
+		cfg.UI.FilelistSizePrecision = parsed
 	}
-	if value, ok := env("DRIVEBROWSER_UI_FIXED_ROW_HEIGHT"); ok {
-		parsed, err := strconv.ParseBool(value)
-		if err != nil {
-			return Config{}, errors.New("DRIVEBROWSER_UI_FIXED_ROW_HEIGHT must be a boolean")
-		}
-		cfg.UI.FixedRowHeight = parsed
-	}
-	cfg.UI.SizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.SizeMaxUnit))
+	cfg.UI.FooterABTestHintText = strings.TrimSpace(cfg.UI.FooterABTestHintText)
+	cfg.UI.FilelistSizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.FilelistSizeMaxUnit))
 	decodedSeparator, err := decodeUnicodeEscapes(cfg.UI.TitleSeparator)
 	if err != nil {
 		return Config{}, err
@@ -269,6 +282,18 @@ func parseRules(value string) ([]string, bool) {
 	return rules, true
 }
 
+func resolveRelativeToTOML(tomlPath, fieldName string, target *string) error {
+	if *target == "" || filepath.IsAbs(*target) {
+		return nil
+	}
+	absolutePath, err := filepath.Abs(filepath.Join(filepath.Dir(tomlPath), *target))
+	if err != nil {
+		return fmt.Errorf("Could not resolve %s relative to the TOML configuration", fieldName)
+	}
+	*target = absolutePath
+	return nil
+}
+
 func readTOML(path string, explicit bool, cfg *Config) error {
 	file, err := os.Open(path)
 	if !explicit && errors.Is(err, os.ErrNotExist) {
@@ -282,54 +307,52 @@ func readTOML(path string, explicit bool, cfg *Config) error {
 	if err := toml.NewDecoder(file).DisallowUnknownFields().Decode(cfg); err != nil {
 		return errors.New("Invalid TOML configuration: check syntax, field names, and value types")
 	}
-	if cfg.ServiceAccountFile != "" && !filepath.IsAbs(cfg.ServiceAccountFile) {
-		absolutePath, err := filepath.Abs(filepath.Join(filepath.Dir(path), cfg.ServiceAccountFile))
-		if err != nil {
-			return errors.New("Could not resolve service_account_file relative to the TOML configuration")
+	for _, rel := range []struct {
+		name string
+		dst  *string
+	}{
+		{"google.service_account_file", &cfg.Google.ServiceAccountFile},
+		{"server.public_directory", &cfg.Server.PublicDirectory},
+		{"ui.footer_custom_html_file", &cfg.UI.FooterCustomHTMLFile},
+	} {
+		if err := resolveRelativeToTOML(path, rel.name, rel.dst); err != nil {
+			return err
 		}
-		cfg.ServiceAccountFile = absolutePath
-	}
-	if cfg.Public.Dir != "" && !filepath.IsAbs(cfg.Public.Dir) {
-		absolutePath, err := filepath.Abs(filepath.Join(filepath.Dir(path), cfg.Public.Dir))
-		if err != nil {
-			return errors.New("Could not resolve public.dir relative to the TOML configuration")
-		}
-		cfg.Public.Dir = absolutePath
 	}
 	return nil
 }
 
 func (cfg Config) validate() error {
 	switch {
-	case (cfg.ServiceAccountFile == "") == (cfg.ServiceAccountBase64 == ""):
-		return errors.New("Exactly one of service_account_file and service_account_base64 is required")
-	case cfg.RootFolderID == "":
-		return errors.New("root_folder_id is required")
-	case cfg.Listen == "":
-		return errors.New("listen must be nonempty")
-	case cfg.GoogleExport != ExportOffice && cfg.GoogleExport != ExportDisabled:
-		return errors.New("google_export must be office or disabled")
-	case strings.TrimSpace(cfg.SiteName) == "":
-		return errors.New("site_name must be nonempty")
-	case cfg.UI.SizeUnit != SizeUnitIEC && cfg.UI.SizeUnit != SizeUnitSI:
-		return errors.New("ui.size_unit must be iec or si")
-	case cfg.UI.SizeMaxUnit != SizeMaxUnitG && cfg.UI.SizeMaxUnit != SizeMaxUnitT && cfg.UI.SizeMaxUnit != SizeMaxUnitP:
-		return errors.New("ui.size_max_unit must be G, T, or P")
-	case cfg.UI.SizePrecision < 0 || cfg.UI.SizePrecision > 2:
-		return errors.New("ui.size_precision must be 0, 1, or 2")
-	case cfg.UI.HomeTitleMode != HomeTitleSite && cfg.UI.HomeTitleMode != HomeTitleRoot && cfg.UI.HomeTitleMode != HomeTitleRootAndSite:
-		return errors.New("ui.home_title_mode must be site, root, or root_and_site")
+	case (cfg.Google.ServiceAccountFile == "") == (cfg.Google.ServiceAccountBase64 == ""):
+		return errors.New("Exactly one of google.service_account_file and google.service_account_base64 is required")
+	case cfg.Google.RootFolderID == "":
+		return errors.New("google.root_folder_id is required")
+	case cfg.Server.Listen == "":
+		return errors.New("server.listen must be nonempty")
+	case cfg.Google.NativeExport != ExportOffice && cfg.Google.NativeExport != ExportDisabled:
+		return errors.New("google.native_export must be office or disabled")
+	case strings.TrimSpace(cfg.UI.SiteName) == "":
+		return errors.New("ui.site_name must be nonempty")
+	case cfg.UI.FilelistSizeMaxUnit != SizeMaxUnitG && cfg.UI.FilelistSizeMaxUnit != SizeMaxUnitT && cfg.UI.FilelistSizeMaxUnit != SizeMaxUnitP:
+		return errors.New("ui.filelist_size_max_unit must be G, T, or P")
+	case cfg.UI.FilelistSizePrecision < 0 || cfg.UI.FilelistSizePrecision > 2:
+		return errors.New("ui.filelist_size_precision must be 0, 1, or 2")
+	case cfg.UI.TitleHomeMode != HomeTitleSite && cfg.UI.TitleHomeMode != HomeTitleRoot && cfg.UI.TitleHomeMode != HomeTitleRootAndSite:
+		return errors.New("ui.title_home_mode must be default, site_name, or root")
 	case strings.TrimSpace(cfg.UI.TitleSeparator) == "":
 		return errors.New("ui.title_separator must be nonempty")
-	case cfg.UI.BreadcrumbRootMode != BreadcrumbRootCustom && cfg.UI.BreadcrumbRootMode != BreadcrumbRootSite && cfg.UI.BreadcrumbRootMode != BreadcrumbRootFolder:
-		return errors.New("ui.breadcrumb_root_mode must be custom, site, or root")
-	case cfg.UI.BreadcrumbRootMode == BreadcrumbRootCustom && strings.TrimSpace(cfg.UI.BreadcrumbRootText) == "":
-		return errors.New("ui.breadcrumb_root_text must be nonempty when breadcrumb_root_mode is custom")
+	case cfg.UI.BreadcrumbHomeMode != BreadcrumbRootCustom && cfg.UI.BreadcrumbHomeMode != BreadcrumbRootSite && cfg.UI.BreadcrumbHomeMode != BreadcrumbRootFolder:
+		return errors.New("ui.breadcrumb_home_mode must be custom, site, or root")
+	case cfg.UI.BreadcrumbHomeMode == BreadcrumbRootCustom && strings.TrimSpace(cfg.UI.BreadcrumbHomeText) == "":
+		return errors.New("ui.breadcrumb_home_text must be nonempty when ui.breadcrumb_home_mode is custom")
+	case cfg.UI.FooterCustomHTML != "" && cfg.UI.FooterCustomHTMLFile != "":
+		return errors.New("ui.footer_custom_html and ui.footer_custom_html_file are mutually exclusive")
 	}
 	for _, ruleList := range []struct {
 		name  string
 		rules []string
-	}{{"mask", cfg.Mask}, {"disallow", cfg.Disallow}} {
+	}{{"rules.mask", cfg.Rules.Mask}, {"rules.disallow", cfg.Rules.Disallow}} {
 		for i, rule := range ruleList.rules {
 			if rule == "" || !doublestar.ValidatePattern(rule) {
 				return fmt.Errorf("Invalid glob in %s at position %d", ruleList.name, i+1)
@@ -340,17 +363,28 @@ func (cfg Config) validate() error {
 }
 
 func (cfg Config) Credentials() ([]byte, error) {
-	if cfg.ServiceAccountFile != "" {
-		data, err := os.ReadFile(cfg.ServiceAccountFile)
+	if cfg.Google.ServiceAccountFile != "" {
+		data, err := os.ReadFile(cfg.Google.ServiceAccountFile)
 		if err != nil {
 			return nil, errors.New("Could not read the Service Account credentials file")
 		}
 		return data, nil
 	}
 	for _, encoding := range []*base64.Encoding{base64.StdEncoding.Strict(), base64.RawStdEncoding.Strict()} {
-		if data, err := encoding.DecodeString(cfg.ServiceAccountBase64); err == nil {
+		if data, err := encoding.DecodeString(cfg.Google.ServiceAccountBase64); err == nil {
 			return data, nil
 		}
 	}
 	return nil, errors.New("Invalid Base64 Service Account credentials")
+}
+
+func (cfg Config) FooterCustomHTML() (string, error) {
+	if cfg.UI.FooterCustomHTMLFile != "" {
+		data, err := os.ReadFile(cfg.UI.FooterCustomHTMLFile)
+		if err != nil {
+			return "", errors.New("Could not read the custom footer HTML file")
+		}
+		return string(data), nil
+	}
+	return cfg.UI.FooterCustomHTML, nil
 }
