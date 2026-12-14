@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -617,6 +618,27 @@ func TestBreadcrumbsBelowDirectoryHeading(t *testing.T) {
 	directoryIdx := strings.Index(subBody, `class="directory"`)
 	if headingIdx < 0 || breadcrumbsIdx < 0 || directoryIdx < 0 || !(headingIdx < breadcrumbsIdx && breadcrumbsIdx < directoryIdx) {
 		t.Errorf("Expected directory-heading < breadcrumbs < directory, got indices (%d, %d, %d)", headingIdx, breadcrumbsIdx, directoryIdx)
+	}
+}
+
+func TestStylesheetThemeTokens(t *testing.T) {
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
+	w := request(h, "/assets/style.css", "")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Fatalf("Unexpected /assets/style.css response: %d, %v", w.Code, w.Header())
+	}
+	css := w.Body.String()
+	for _, want := range []string{"color-scheme: light dark", "@media (prefers-color-scheme: dark)"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("Expected %q in style.css", want)
+		}
+	}
+
+	rootBlocks := regexp.MustCompile(`(?s):root\s*\{[^}]*\}`)
+	stripped := rootBlocks.ReplaceAllString(css, "")
+	hexColor := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b`)
+	if matches := hexColor.FindAllString(stripped, -1); len(matches) > 0 {
+		t.Errorf("Unexpected hardcoded hex colors outside :root: %v", matches)
 	}
 }
 
