@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/pelletier/go-toml/v2"
@@ -20,11 +21,17 @@ const (
 	ExportOffice   = "office"
 	ExportDisabled = "disabled"
 
-	SizeUnitIEC  = "iec"
-	SizeUnitSI   = "si"
-	SizeMaxUnitG = "G"
-	SizeMaxUnitT = "T"
-	SizeMaxUnitP = "P"
+	SizeUnitIEC          = "iec"
+	SizeUnitSI           = "si"
+	SizeMaxUnitG         = "G"
+	SizeMaxUnitT         = "T"
+	SizeMaxUnitP         = "P"
+	HomeTitleSite        = "site"
+	HomeTitleRoot        = "root"
+	HomeTitleRootAndSite = "root_and_site"
+	BreadcrumbRootCustom = "custom"
+	BreadcrumbRootSite   = "site"
+	BreadcrumbRootFolder = "root"
 )
 
 type FooterConfig struct {
@@ -33,9 +40,13 @@ type FooterConfig struct {
 }
 
 type UIConfig struct {
-	SizeUnit      string `toml:"size_unit"`
-	SizeMaxUnit   string `toml:"size_max_unit"`
-	SizePrecision int    `toml:"size_precision"`
+	SizeUnit           string `toml:"size_unit"`
+	SizeMaxUnit        string `toml:"size_max_unit"`
+	SizePrecision      int    `toml:"size_precision"`
+	HomeTitleMode      string `toml:"home_title_mode"`
+	TitleSeparator     string `toml:"title_separator"`
+	BreadcrumbRootMode string `toml:"breadcrumb_root_mode"`
+	BreadcrumbRootText string `toml:"breadcrumb_root_text"`
 }
 
 type Config struct {
@@ -89,9 +100,13 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		GoogleExport: ExportOffice,
 		SiteName:     "drivebrowser",
 		UI: UIConfig{
-			SizeUnit:      SizeUnitIEC,
-			SizeMaxUnit:   SizeMaxUnitT,
-			SizePrecision: 2,
+			SizeUnit:           SizeUnitIEC,
+			SizeMaxUnit:        SizeMaxUnitT,
+			SizePrecision:      2,
+			HomeTitleMode:      HomeTitleRootAndSite,
+			TitleSeparator:     "·",
+			BreadcrumbRootMode: BreadcrumbRootCustom,
+			BreadcrumbRootText: "Home",
 		},
 	}
 	path, explicit := env("DRIVEBROWSER_CONFIG")
@@ -120,6 +135,10 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		{"", "SITE_NAME", &cfg.SiteName, ""},
 		{"", "UI_SIZE_UNIT", &cfg.UI.SizeUnit, ""},
 		{"", "UI_SIZE_MAX_UNIT", &cfg.UI.SizeMaxUnit, ""},
+		{"", "UI_HOME_TITLE_MODE", &cfg.UI.HomeTitleMode, ""},
+		{"", "UI_TITLE_SEPARATOR", &cfg.UI.TitleSeparator, ""},
+		{"", "UI_BREADCRUMB_ROOT_MODE", &cfg.UI.BreadcrumbRootMode, ""},
+		{"", "UI_BREADCRUMB_ROOT_TEXT", &cfg.UI.BreadcrumbRootText, ""},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -164,7 +183,37 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		cfg.UI.SizePrecision = parsed
 	}
 	cfg.UI.SizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.SizeMaxUnit))
+	decodedSeparator, err := decodeUnicodeEscapes(cfg.UI.TitleSeparator)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.UI.TitleSeparator = decodedSeparator
 	return cfg, cfg.validate()
+}
+
+func decodeUnicodeEscapes(value string) (string, error) {
+	if !strings.Contains(value, `\u`) {
+		return value, nil
+	}
+	var out strings.Builder
+	out.Grow(len(value))
+	for i := 0; i < len(value); {
+		if i+1 < len(value) && value[i] == '\\' && value[i+1] == 'u' {
+			if i+6 > len(value) {
+				return "", errors.New("ui.title_separator contains an invalid \\uXXXX escape")
+			}
+			code, err := strconv.ParseUint(value[i+2:i+6], 16, 32)
+			if err != nil || !utf8.ValidRune(rune(code)) {
+				return "", errors.New("ui.title_separator contains an invalid \\uXXXX escape")
+			}
+			out.WriteRune(rune(code))
+			i += 6
+			continue
+		}
+		out.WriteByte(value[i])
+		i++
+	}
+	return out.String(), nil
 }
 
 func appendRule(rules *[]string) func(string) error {
@@ -236,6 +285,14 @@ func (cfg Config) validate() error {
 		return errors.New("ui.size_max_unit must be G, T, or P")
 	case cfg.UI.SizePrecision < 0 || cfg.UI.SizePrecision > 2:
 		return errors.New("ui.size_precision must be 0, 1, or 2")
+	case cfg.UI.HomeTitleMode != HomeTitleSite && cfg.UI.HomeTitleMode != HomeTitleRoot && cfg.UI.HomeTitleMode != HomeTitleRootAndSite:
+		return errors.New("ui.home_title_mode must be site, root, or root_and_site")
+	case strings.TrimSpace(cfg.UI.TitleSeparator) == "":
+		return errors.New("ui.title_separator must be nonempty")
+	case cfg.UI.BreadcrumbRootMode != BreadcrumbRootCustom && cfg.UI.BreadcrumbRootMode != BreadcrumbRootSite && cfg.UI.BreadcrumbRootMode != BreadcrumbRootFolder:
+		return errors.New("ui.breadcrumb_root_mode must be custom, site, or root")
+	case cfg.UI.BreadcrumbRootMode == BreadcrumbRootCustom && strings.TrimSpace(cfg.UI.BreadcrumbRootText) == "":
+		return errors.New("ui.breadcrumb_root_text must be nonempty when breadcrumb_root_mode is custom")
 	}
 	for _, ruleList := range []struct {
 		name  string

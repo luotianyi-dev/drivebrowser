@@ -81,7 +81,9 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	cfg, err := load(nil, io.Discard, lookup)
 	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" || cfg.Footer.ShowDebug || cfg.Footer.ABVersion != "" ||
-		cfg.UI.SizeUnit != SizeUnitIEC || cfg.UI.SizeMaxUnit != SizeMaxUnitT || cfg.UI.SizePrecision != 2 {
+		cfg.UI.SizeUnit != SizeUnitIEC || cfg.UI.SizeMaxUnit != SizeMaxUnitT || cfg.UI.SizePrecision != 2 ||
+		cfg.UI.HomeTitleMode != HomeTitleRootAndSite || cfg.UI.TitleSeparator != "·" ||
+		cfg.UI.BreadcrumbRootMode != BreadcrumbRootCustom || cfg.UI.BreadcrumbRootText != "Home" {
 		t.Fatalf("Defaults failed: %+v, %v", cfg, err)
 	}
 	for _, args := range [][]string{
@@ -89,6 +91,7 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 		{"--mask=["}, {"--google-export=pdf"}, {"--listen="}, {"--service-account-base64=TEST_SENTINEL"}, {"--site-name=Library"},
 		{"--show-debug=true"}, {"--footer-show-debug=true"}, {"--ab-version=canary"},
 		{"--size-unit=si"}, {"--ui-size-unit=si"}, {"--size-max-unit=G"}, {"--size-precision=2"},
+		{"--home-title-mode=site"}, {"--title-separator=|"}, {"--breadcrumb-root-mode=site"}, {"--breadcrumb-root-text=Root"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -187,6 +190,100 @@ size_precision = 0
 		}
 		if _, err := load(nil, io.Discard, func(k string) (string, bool) { v, ok := resetEnv[k]; return v, ok }); err == nil {
 			t.Errorf("Expected validation error for %s=%q", tc.key, tc.val)
+		}
+	}
+}
+
+func TestUITitleAndBreadcrumbConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ui-titles.toml")
+	data := `service_account_base64 = "e30="
+root_folder_id = "root"
+
+[ui]
+home_title_mode = "site"
+title_separator = "|"
+breadcrumb_root_mode = "custom"
+breadcrumb_root_text = "Files"
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UI.HomeTitleMode != HomeTitleSite || cfg.UI.TitleSeparator != "|" ||
+		cfg.UI.BreadcrumbRootMode != BreadcrumbRootCustom || cfg.UI.BreadcrumbRootText != "Files" {
+		t.Fatalf("Unexpected TOML title/breadcrumb [ui] config: %+v", cfg.UI)
+	}
+
+	env["DRIVEBROWSER_UI_HOME_TITLE_MODE"] = "root"
+	env["DRIVEBROWSER_UI_TITLE_SEPARATOR"] = "/"
+	env["DRIVEBROWSER_UI_BREADCRUMB_ROOT_MODE"] = "site"
+	env["DRIVEBROWSER_UI_BREADCRUMB_ROOT_TEXT"] = "   "
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatalf("Unexpected error when breadcrumb_root_mode is site with blank text: %v", err)
+	}
+	if cfg.UI.HomeTitleMode != HomeTitleRoot || cfg.UI.TitleSeparator != "/" || cfg.UI.BreadcrumbRootMode != BreadcrumbRootSite {
+		t.Fatalf("Unexpected env-overridden title/breadcrumb [ui] config: %+v", cfg.UI)
+	}
+
+	for _, extra := range []map[string]string{
+		{"DRIVEBROWSER_UI_HOME_TITLE_MODE": "invalid"},
+		{"DRIVEBROWSER_UI_HOME_TITLE_MODE": ""},
+		{"DRIVEBROWSER_UI_TITLE_SEPARATOR": " \t "},
+		{"DRIVEBROWSER_UI_TITLE_SEPARATOR": `\u0020`},
+		{"DRIVEBROWSER_UI_TITLE_SEPARATOR": `\u12`},
+		{"DRIVEBROWSER_UI_TITLE_SEPARATOR": `\uZZZZ`},
+		{"DRIVEBROWSER_UI_TITLE_SEPARATOR": `\uD800`},
+		{"DRIVEBROWSER_UI_BREADCRUMB_ROOT_MODE": "other"},
+		{"DRIVEBROWSER_UI_BREADCRUMB_ROOT_MODE": "custom", "DRIVEBROWSER_UI_BREADCRUMB_ROOT_TEXT": "  "},
+	} {
+		resetEnv := map[string]string{
+			"DRIVEBROWSER_SERVICE_ACCOUNT_BASE64": "e30=",
+			"DRIVEBROWSER_ROOT_FOLDER_ID":         "root",
+		}
+		for k, v := range extra {
+			resetEnv[k] = v
+		}
+		if _, err := load(nil, io.Discard, func(k string) (string, bool) { v, ok := resetEnv[k]; return v, ok }); err == nil {
+			t.Errorf("Expected validation error for %v", extra)
+		}
+	}
+
+	literalPath := filepath.Join(dir, "ui-literal-sep.toml")
+	literalData := "service_account_base64 = \"e30=\"\nroot_folder_id = \"root\"\n\n[ui]\ntitle_separator = '\\u2022'\n"
+	if err := os.WriteFile(literalPath, []byte(literalData), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = load([]string{"--config", literalPath}, io.Discard, func(string) (string, bool) { return "", false })
+	if err != nil || cfg.UI.TitleSeparator != "•" {
+		t.Fatalf("Expected TOML literal \\u2022 to decode to bullet, got %q, %v", cfg.UI.TitleSeparator, err)
+	}
+
+	for _, tc := range []struct {
+		raw, want string
+	}{
+		{`\u00b7`, "·"},
+		{`\u00B7`, "·"},
+		{`\u2014`, "—"},
+		{`\u003e\u003e`, ">>"},
+		{`a\u00b7b`, "a·b"},
+		{`\`, `\`},
+	} {
+		resetEnv := map[string]string{
+			"DRIVEBROWSER_SERVICE_ACCOUNT_BASE64": "e30=",
+			"DRIVEBROWSER_ROOT_FOLDER_ID":         "root",
+			"DRIVEBROWSER_UI_TITLE_SEPARATOR":     tc.raw,
+		}
+		got, err := load(nil, io.Discard, func(k string) (string, bool) { v, ok := resetEnv[k]; return v, ok })
+		if err != nil || got.UI.TitleSeparator != tc.want {
+			t.Errorf("TitleSeparator %q = %q (err=%v), want %q", tc.raw, got.UI.TitleSeparator, err, tc.want)
 		}
 	}
 }

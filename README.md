@@ -54,6 +54,10 @@ disallow = ["private/**"]
 | `ui.size_unit` | `DRIVEBROWSER_UI_SIZE_UNIT` | 无 | `iec` | 文件大小单位制：`iec`（1024，`KiB`/`MiB` 等）或 `si`（1000，`KB`/`MB` 等） |
 | `ui.size_max_unit` | `DRIVEBROWSER_UI_SIZE_MAX_UNIT` | 无 | `T` | 文件大小最大进位单位：`G`、`T` 或 `P` |
 | `ui.size_precision` | `DRIVEBROWSER_UI_SIZE_PRECISION` | 无 | `2` | 文件大小保留的小数位数：`0`、`1` 或 `2` |
+| `ui.home_title_mode` | `DRIVEBROWSER_UI_HOME_TITLE_MODE` | 无 | `root_and_site` | 根目录页面标题模式：`site`、`root` 或 `root_and_site` |
+| `ui.title_separator` | `DRIVEBROWSER_UI_TITLE_SEPARATOR` | 无 | `·` | 页面 `<title>` 中目录标题与网站名称之间的分隔符（前后空格由程序自动补全，不支持设置为无空格；支持 `\uXXXX` 写法如 `\u00b7`） |
+| `ui.breadcrumb_root_mode` | `DRIVEBROWSER_UI_BREADCRUMB_ROOT_MODE` | 无 | `custom` | 面包屑根节点展示模式：`custom`（使用自定义文案）、`site`（网站名称）或 `root`（根目录名） |
+| `ui.breadcrumb_root_text` | `DRIVEBROWSER_UI_BREADCRUMB_ROOT_TEXT` | 无 | `Home` | `ui.breadcrumb_root_mode` 为 `custom` 时面包屑根节点的显示文案 |
 
 注：
 1. `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。

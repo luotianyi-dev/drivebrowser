@@ -55,16 +55,24 @@ func (f Footer) HasContent() bool {
 }
 
 type UI struct {
-	SizeUnit      string
-	SizeMaxUnit   string
-	SizePrecision int
+	SizeUnit           string
+	SizeMaxUnit        string
+	SizePrecision      int
+	HomeTitleMode      string
+	TitleSeparator     string
+	BreadcrumbRootMode string
+	BreadcrumbRootText string
 }
 
 func DefaultUI() UI {
 	return UI{
-		SizeUnit:      "iec",
-		SizeMaxUnit:   "T",
-		SizePrecision: 2,
+		SizeUnit:           "iec",
+		SizeMaxUnit:        "T",
+		SizePrecision:      2,
+		HomeTitleMode:      "root_and_site",
+		TitleSeparator:     "·",
+		BreadcrumbRootMode: "custom",
+		BreadcrumbRootText: "Home",
 	}
 }
 
@@ -94,6 +102,18 @@ func (h *Handler) WithUI(ui UI) *Handler {
 	}
 	if ui.SizePrecision < 0 || ui.SizePrecision > 2 {
 		ui.SizePrecision = defaults.SizePrecision
+	}
+	if strings.TrimSpace(ui.HomeTitleMode) == "" {
+		ui.HomeTitleMode = defaults.HomeTitleMode
+	}
+	if strings.TrimSpace(ui.TitleSeparator) == "" {
+		ui.TitleSeparator = defaults.TitleSeparator
+	}
+	if strings.TrimSpace(ui.BreadcrumbRootMode) == "" {
+		ui.BreadcrumbRootMode = defaults.BreadcrumbRootMode
+	}
+	if strings.TrimSpace(ui.BreadcrumbRootText) == "" {
+		ui.BreadcrumbRootText = defaults.BreadcrumbRootText
 	}
 	h.ui = ui
 	return h
@@ -184,10 +204,19 @@ type breadcrumb struct {
 type directoryPage struct {
 	SiteName    string
 	Title       string
+	PageTitle   string
 	Breadcrumbs []breadcrumb
 	Entries     []entry
 	Footer      Footer
 	ui          UI
+}
+
+func formatPageTitle(title, siteName, separator string) string {
+	sep := strings.TrimSpace(separator)
+	if sep == "" {
+		sep = "·"
+	}
+	return title + " " + sep + " " + siteName
 }
 
 func (p directoryPage) FormatSize(size *int64) string {
@@ -224,14 +253,42 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	if rootName == "" {
 		rootName = "Drive"
 	}
-	breadcrumbs := []breadcrumb{{Name: rootName, Href: browsePrefix + "/"}}
+	rootCrumb := strings.TrimSpace(h.ui.BreadcrumbRootText)
+	if rootCrumb == "" {
+		rootCrumb = "Home"
+	}
+	switch h.ui.BreadcrumbRootMode {
+	case "site":
+		rootCrumb = h.siteName
+	case "root":
+		rootCrumb = rootName
+	}
+	breadcrumbs := []breadcrumb{{Name: rootCrumb, Href: browsePrefix + "/"}}
 	for i, name := range names {
 		breadcrumbs = append(breadcrumbs, breadcrumb{Name: name, Href: browseURL(names[:i+1], true)})
 	}
 	breadcrumbs[len(breadcrumbs)-1].Current = true
+	var heading, pageTitle string
+	if len(names) == 0 {
+		switch h.ui.HomeTitleMode {
+		case "site":
+			heading = h.siteName
+			pageTitle = h.siteName
+		case "root":
+			heading = rootName
+			pageTitle = rootName
+		default:
+			heading = rootName
+			pageTitle = formatPageTitle(rootName, h.siteName, h.ui.TitleSeparator)
+		}
+	} else {
+		heading = names[len(names)-1]
+		pageTitle = formatPageTitle(heading, h.siteName, h.ui.TitleSeparator)
+	}
+
 	sortDefault(entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, breadcrumbs[len(breadcrumbs)-1].Name, breadcrumbs, entries, h.footer, h.ui}
+	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, h.footer, h.ui}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
 		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")
@@ -340,13 +397,15 @@ func copyHeaders(dst, src http.Header, names ...string) {
 
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
 	var body bytes.Buffer
+	title := http.StatusText(status)
 	page := struct {
-		SiteName string
-		Status   int
-		Title    string
-		Message  string
-		Footer   Footer
-	}{h.siteName, status, http.StatusText(status), message, h.footer}
+		SiteName  string
+		Status    int
+		Title     string
+		PageTitle string
+		Message   string
+		Footer    Footer
+	}{h.siteName, status, title, formatPageTitle(title, h.siteName, h.ui.TitleSeparator), message, h.footer}
 	if err := pages.ExecuteTemplate(&body, "error.html", page); err != nil {
 		http.Error(w, message, status)
 		return

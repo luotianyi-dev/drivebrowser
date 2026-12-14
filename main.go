@@ -59,9 +59,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	server := &http.Server{
 		Handler: browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer).WithUI(browser.UI{
-			SizeUnit:      cfg.UI.SizeUnit,
-			SizeMaxUnit:   cfg.UI.SizeMaxUnit,
-			SizePrecision: cfg.UI.SizePrecision,
+			SizeUnit:           cfg.UI.SizeUnit,
+			SizeMaxUnit:        cfg.UI.SizeMaxUnit,
+			SizePrecision:      cfg.UI.SizePrecision,
+			HomeTitleMode:      cfg.UI.HomeTitleMode,
+			TitleSeparator:     cfg.UI.TitleSeparator,
+			BreadcrumbRootMode: cfg.UI.BreadcrumbRootMode,
+			BreadcrumbRootText: cfg.UI.BreadcrumbRootText,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,

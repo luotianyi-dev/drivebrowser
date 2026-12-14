@@ -726,6 +726,99 @@ func TestUISizeFormattingInHTML(t *testing.T) {
 	}
 }
 
+func TestUIHomeTitleAndSeparator(t *testing.T) {
+	d := fixture()
+	const site = "Site <Name>"
+
+	for _, tc := range []struct {
+		name          string
+		ui            UI
+		path          string
+		wantPageTitle string
+		wantHeading   string
+	}{
+		{
+			name:          "root_and_site_home",
+			ui:            UI{HomeTitleMode: "root_and_site", TitleSeparator: "|"},
+			path:          "/_/",
+			wantPageTitle: "<title>Team Drive | Site &lt;Name&gt;</title>",
+			wantHeading:   "<h1>Team Drive</h1>",
+		},
+		{
+			name:          "site_home",
+			ui:            UI{HomeTitleMode: "site", TitleSeparator: "|"},
+			path:          "/_/",
+			wantPageTitle: "<title>Site &lt;Name&gt;</title>",
+			wantHeading:   "<h1>Site &lt;Name&gt;</h1>",
+		},
+		{
+			name:          "root_home",
+			ui:            UI{HomeTitleMode: "root", TitleSeparator: "|"},
+			path:          "/_/",
+			wantPageTitle: "<title>Team Drive</title>",
+			wantHeading:   "<h1>Team Drive</h1>",
+		},
+		{
+			name:          "subdirectory_escaped_separator",
+			ui:            UI{HomeTitleMode: "site", TitleSeparator: "& >"},
+			path:          "/_/public%20space/",
+			wantPageTitle: "<title>public space &amp; &gt; Site &lt;Name&gt;</title>",
+			wantHeading:   "<h1>public space</h1>",
+		},
+		{
+			name:          "error_page_escaped_separator",
+			ui:            UI{TitleSeparator: "& >"},
+			path:          "/_/missing",
+			wantPageTitle: "<title>Not Found &amp; &gt; Site &lt;Name&gt;</title>",
+			wantHeading:   "<h1>Not Found</h1>",
+		},
+	} {
+		h := New(d, site, nil, nil, true, Footer{}).WithUI(tc.ui)
+		body := request(h, tc.path, "").Body.String()
+		if !strings.Contains(body, tc.wantPageTitle) || !strings.Contains(body, tc.wantHeading) {
+			t.Errorf("%s: got body missing %q or %q:\n%s", tc.name, tc.wantPageTitle, tc.wantHeading, body)
+		}
+	}
+}
+
+func TestUIBreadcrumbRootModes(t *testing.T) {
+	d := fixture()
+	const site = "Team Archive"
+
+	for _, tc := range []struct {
+		name      string
+		ui        UI
+		wantCrumb string
+	}{
+		{
+			name:      "default_custom_home",
+			ui:        DefaultUI(),
+			wantCrumb: `<a href="/_/">Home</a>`,
+		},
+		{
+			name:      "custom_text",
+			ui:        UI{BreadcrumbRootMode: "custom", BreadcrumbRootText: "Files & Docs"},
+			wantCrumb: `<a href="/_/">Files &amp; Docs</a>`,
+		},
+		{
+			name:      "site_mode",
+			ui:        UI{BreadcrumbRootMode: "site", BreadcrumbRootText: "Ignored"},
+			wantCrumb: `<a href="/_/">Team Archive</a>`,
+		},
+		{
+			name:      "root_mode",
+			ui:        UI{BreadcrumbRootMode: "root", BreadcrumbRootText: "Ignored"},
+			wantCrumb: `<a href="/_/">Team Drive</a>`,
+		},
+	} {
+		h := New(d, site, nil, nil, true, Footer{}).WithUI(tc.ui)
+		body := request(h, "/_/public%20space/", "").Body.String()
+		if !strings.Contains(body, tc.wantCrumb) {
+			t.Errorf("%s: expected breadcrumb %q in:\n%s", tc.name, tc.wantCrumb, body)
+		}
+	}
+}
+
 type streamBody struct {
 	remaining   int
 	largestRead int
