@@ -4,17 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/search.js" defer></script>
   <script src="/assets/sort.js" defer></script>
 </head>
 <body>
+  {{if .Entries}}{{template "icons"}}{{end}}
   <header class="site-header">
     <div class="shell"><a class="brand" href="/_/">{{.SiteName}}</a></div>
   </header>
   <main class="shell">
     <div class="directory-heading">
       <h1>{{.Title}}</h1>
+      {{if gt (len .Breadcrumbs) 1}}
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <ol>
+          {{range .Breadcrumbs}}
+            <li>{{if .Current}}<span aria-current="page">{{.Name}}</span>{{else}}<a href="{{.Href}}">{{.Name}}</a>{{end}}</li>
+          {{end}}
+        </ol>
+      </nav>
+      {{end}}
       {{if .Entries}}
       <label class="search" data-search hidden>
         <span class="visually-hidden">Search this folder</span>
@@ -22,15 +33,6 @@
       </label>
       {{end}}
     </div>
-    {{if gt (len .Breadcrumbs) 1}}
-    <nav class="breadcrumbs" aria-label="Breadcrumb">
-      <ol>
-        {{range .Breadcrumbs}}
-          <li>{{if .Current}}<span aria-current="page">{{.Name}}</span>{{else}}<a href="{{.Href}}">{{.Name}}</a>{{end}}</li>
-        {{end}}
-      </ol>
-    </nav>
-    {{end}}
     {{if .Entries}}
     <div class="directory{{if .FixedRowHeight}} fixed-rows{{end}}">
       <table aria-label="Folder contents" data-directory-table>
@@ -45,7 +47,7 @@
           <tr data-entry data-type="{{.Type}}" data-name="{{.Name}}" data-size="{{.SizeAttr}}">
             <td>
               <a class="item" href="{{.Href}}" title="{{.Name}}">
-                <span class="item-icon {{.Type}}" aria-hidden="true"></span>
+                <svg class="item-icon {{.Type}} icon-{{.Icon}}" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-{{.Icon}}"></use></svg>
                 {{if eq .Type "folder"}}<span class="visually-hidden">Folder:</span>{{end}}
                 <span class="item-name" data-name>{{.Name}}</span>
               </a>

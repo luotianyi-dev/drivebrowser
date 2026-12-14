@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
@@ -93,6 +94,163 @@ type entry struct {
 	URL        string `json:"url"`
 
 	Href string `json:"-"`
+	Icon string `json:"-"`
+}
+
+var extensionIcons = map[string]string{
+	// Office documents
+	".doc":  "doc",
+	".docx": "doc",
+	".odt":  "doc",
+	".rtf":  "doc",
+
+	// Spreadsheets
+	".xls":  "sheet",
+	".xlsx": "sheet",
+	".ods":  "sheet",
+	".csv":  "sheet",
+	".tsv":  "sheet",
+
+	// Presentations
+	".ppt":  "slides",
+	".pptx": "slides",
+	".odp":  "slides",
+	".key":  "slides",
+
+	// Code & configuration
+	".json":       "code",
+	".jsonc":      "code",
+	".yaml":       "code",
+	".yml":        "code",
+	".toml":       "code",
+	".xml":        "code",
+	".ini":        "code",
+	".conf":       "code",
+	".cfg":        "code",
+	".env":        "code",
+	".properties": "code",
+	".go":         "code",
+	".py":         "code",
+	".js":         "code",
+	".mjs":        "code",
+	".cjs":        "code",
+	".ts":         "code",
+	".mts":        "code",
+	".cts":        "code",
+	".jsx":        "code",
+	".tsx":        "code",
+	".html":       "code",
+	".htm":        "code",
+	".css":        "code",
+	".scss":       "code",
+	".sass":       "code",
+	".less":       "code",
+	".sh":         "code",
+	".bash":       "code",
+	".zsh":        "code",
+	".fish":       "code",
+	".ps1":        "code",
+	".bat":        "code",
+	".cmd":        "code",
+	".c":          "code",
+	".h":          "code",
+	".cc":         "code",
+	".cpp":        "code",
+	".cxx":        "code",
+	".hpp":        "code",
+	".rs":         "code",
+	".java":       "code",
+	".kt":         "code",
+	".kts":        "code",
+	".swift":      "code",
+	".rb":         "code",
+	".php":        "code",
+	".lua":        "code",
+	".pl":         "code",
+	".r":          "code",
+	".scala":      "code",
+	".dart":       "code",
+	".zig":        "code",
+	".sql":        "code",
+	".graphql":    "code",
+	".gql":        "code",
+	".proto":      "code",
+	".dockerfile": "code",
+	".tf":         "code",
+	".hcl":        "code",
+	".nix":        "code",
+	".vue":        "code",
+	".svelte":     "code",
+	".astro":      "code",
+
+	// Video
+	".mp4":  "video",
+	".mkv":  "video",
+	".mov":  "video",
+	".avi":  "video",
+	".webm": "video",
+	".flv":  "video",
+	".wmv":  "video",
+	".m4v":  "video",
+	".mpg":  "video",
+	".mpeg": "video",
+	".3gp":  "video",
+	".ogv":  "video",
+
+	// Audio
+	".mp3":  "audio",
+	".wav":  "audio",
+	".flac": "audio",
+	".aac":  "audio",
+	".ogg":  "audio",
+	".oga":  "audio",
+	".m4a":  "audio",
+	".opus": "audio",
+	".wma":  "audio",
+	".aiff": "audio",
+	".aif":  "audio",
+	".mid":  "audio",
+	".midi": "audio",
+
+	// Archives
+	".zip":  "archive",
+	".tar":  "archive",
+	".gz":   "archive",
+	".tgz":  "archive",
+	".bz2":  "archive",
+	".tbz2": "archive",
+	".xz":   "archive",
+	".txz":  "archive",
+	".7z":   "archive",
+	".rar":  "archive",
+	".zst":  "archive",
+	".lz4":  "archive",
+	".lz":   "archive",
+	".cab":  "archive",
+	".jar":  "archive",
+	".war":  "archive",
+	".apk":  "archive",
+	".deb":  "archive",
+	".rpm":  "archive",
+	".dmg":  "archive",
+	".iso":  "archive",
+}
+
+func iconForEntry(kind, name string) string {
+	switch kind {
+	case "folder":
+		return "folder"
+	case "google-docs":
+		return "doc"
+	case "google-sheets":
+		return "sheet"
+	case "google-slides":
+		return "slides"
+	}
+	if icon, ok := extensionIcons[strings.ToLower(path.Ext(name))]; ok {
+		return icon
+	}
+	return "file"
 }
 
 func (e entry) SizeAttr() string {
@@ -129,7 +287,7 @@ func (h *Handler) entries(ctx context.Context, parentID string, names []string, 
 		if size != nil && *size < 0 {
 			size = nil
 		}
-		entries = append(entries, entry{kind, item.Name, size, item.ModifiedTime.Unix(), "/" + path, origin + href, href})
+		entries = append(entries, entry{kind, item.Name, size, item.ModifiedTime.Unix(), "/" + path, origin + href, href, iconForEntry(kind, item.Name)})
 	}
 	return entries, nil
 }

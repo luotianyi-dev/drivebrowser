@@ -29,6 +29,7 @@ var (
 	stylesheet = readAsset("style.css")
 	searchJS   = readAsset("search.js")
 	sortJS     = readAsset("sort.js")
+	faviconSVG = readAsset("favicon.svg")
 	schema     = readAsset("fs-content.schema.json")
 )
 
@@ -123,7 +124,7 @@ func (h *Handler) WithUI(ui UI) *Handler {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		h.writeError(w, r, http.StatusMethodNotAllowed, "This service only supports GET and HEAD requests.")
@@ -146,6 +147,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/assets/sort.js":
 		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", sortJS)
+		return
+	case "/assets/favicon.svg", "/favicon.svg":
+		writeBytes(w, r, http.StatusOK, "image/svg+xml; charset=utf-8", faviconSVG)
 		return
 	}
 	if !strings.HasPrefix(path, browsePrefix+"/") {

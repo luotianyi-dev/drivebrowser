@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <style>
+    :root {
+      --accent: #175297;
+      --folder-bg: #dceafd;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --accent: #6cb6ff;
+        --folder-bg: #1e3552;
+      }
+    }
+  </style>
+  <path d="M3.5 9.5C3.5 7.843 4.843 6.5 6.5 6.5H12.2C12.92 6.5 13.6 6.82 14.06 7.38L15.6 9.25H25.5C27.157 9.25 28.5 10.593 28.5 12.25V23.5C28.5 25.157 27.157 26.5 25.5 26.5H6.5C4.843 26.5 3.5 25.157 3.5 23.5V9.5Z" fill="var(--folder-bg)" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M14.3 13.2H17.7L22.3 21.1H18.9L14.3 13.2Z" fill="var(--accent)"/>
+  <path d="M14.3 13.2L15.9 15.6L11.3 23.5L9.7 21.1L14.3 13.2Z" fill="var(--accent)" fill-opacity="0.68"/>
+  <path d="M12.9 21.1H22.3L20.7 23.5H11.3L12.9 21.1Z" fill="var(--accent)" fill-opacity="0.38"/>
+</svg>

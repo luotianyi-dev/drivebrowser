@@ -15,6 +15,13 @@
   --file-bg: #ecf1f8;
   --folder-border: #517bab;
   --folder-bg: #dceafd;
+  --icon-doc: #2563a6;
+  --icon-sheet: #1f7a4c;
+  --icon-slides: #b85d19;
+  --icon-code: #6247aa;
+  --icon-video: #a63a50;
+  --icon-audio: #0f768a;
+  --icon-archive: #8a6116;
   color: var(--fg);
   background: var(--bg);
 }
@@ -35,6 +42,13 @@
     --file-bg: #222d3b;
     --folder-border: #6ba5e7;
     --folder-bg: #1e3552;
+    --icon-doc: #6cb6ff;
+    --icon-sheet: #56c288;
+    --icon-slides: #f09a54;
+    --icon-code: #a78bfa;
+    --icon-video: #f07a93;
+    --icon-audio: #4cc2d6;
+    --icon-archive: #d9a441;
   }
 }
 
@@ -73,11 +87,9 @@ a { color: var(--accent); text-underline-offset: .2em; }
 
 .brand::before {
   content: "";
-  flex: 0 0 1.15rem;
-  height: .85rem;
-  border: 2px solid var(--accent);
-  border-radius: .16rem;
-  box-shadow: inset 0 -.22rem var(--folder-bg);
+  flex: 0 0 1.4rem;
+  height: 1.4rem;
+  background: url("/assets/favicon.svg") center / contain no-repeat;
 }
 
 main {
@@ -90,7 +102,7 @@ main {
   flex-wrap: wrap;
   gap: .4rem .65rem;
   padding: 0;
-  margin: 0 0 1rem;
+  margin: 0;
   color: var(--muted);
   font-size: .875rem;
   list-style: none;
@@ -108,16 +120,35 @@ main {
 }
 
 .directory-heading {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 33.333%;
   align-items: end;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 1rem 1.5rem;
+  gap: .75rem 1.5rem;
   margin-bottom: 1.25rem;
 }
 
-.directory-heading:has(+ .breadcrumbs) {
-  margin-bottom: .75rem;
+.directory-heading:has(.breadcrumbs) {
+  margin-bottom: 1rem;
+}
+
+.directory-heading h1 {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.directory-heading:not(:has(.search:not([hidden]))) h1 {
+  grid-column: 1 / -1;
+}
+
+.directory-heading .breadcrumbs {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.directory-heading .search {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
 }
 
 h1 {
@@ -129,8 +160,6 @@ h1 {
   letter-spacing: -.03em;
   overflow-wrap: anywhere;
 }
-
-.search { width: min(100%, 17.5rem); margin-left: auto; }
 
 .search input {
   width: 100%;
@@ -202,34 +231,26 @@ tr:hover td, tr:focus-within td { background: var(--row-hover); }
 }
 
 .item-icon {
-  position: relative;
   align-self: center;
-  flex: 0 0 .85rem;
-  height: 1.05rem;
-  border: 1px solid var(--file-border);
-  border-radius: .14rem;
-  background: var(--file-bg);
+  flex: 0 0 1.2rem;
+  width: 1.2rem;
+  height: 1.2rem;
+  color: var(--file-border);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.item-icon.folder {
-  flex-basis: 1rem;
-  height: .7rem;
-  border-color: var(--folder-border);
-  background: var(--folder-bg);
-}
-
-.item-icon.folder::before {
-  position: absolute;
-  top: -.24rem;
-  left: -1px;
-  width: .5rem;
-  height: .2rem;
-  border: 1px solid var(--folder-border);
-  border-bottom: 0;
-  border-radius: .12rem .12rem 0 0;
-  background: var(--folder-bg);
-  content: "";
-}
+.item-icon.icon-folder { color: var(--folder-border); fill: var(--folder-bg); }
+.item-icon.icon-doc { color: var(--icon-doc); }
+.item-icon.icon-sheet { color: var(--icon-sheet); }
+.item-icon.icon-slides { color: var(--icon-slides); }
+.item-icon.icon-code { color: var(--icon-code); }
+.item-icon.icon-video { color: var(--icon-video); }
+.item-icon.icon-audio { color: var(--icon-audio); }
+.item-icon.icon-archive { color: var(--icon-archive); }
 
 .empty { margin: 0; padding: 2rem 1rem; text-align: center; color: var(--muted); }
 .error-page { color: var(--muted); }
@@ -290,9 +311,8 @@ tr:hover td, tr:focus-within td { background: var(--row-hover); }
 
 @media (max-width: 35rem) {
   .shell { width: calc(100% - 1.5rem); }
-  .directory-heading { flex-direction: column; align-items: stretch; gap: .75rem; margin-bottom: 1rem; }
-  .directory-heading:has(+ .breadcrumbs) { margin-bottom: .65rem; }
-  .breadcrumbs ol { margin-bottom: .85rem; }
-  .search { width: 100%; margin: 0; }
+  .directory-heading { display: flex; flex-direction: column; align-items: stretch; gap: .65rem; margin-bottom: .9rem; }
+  .directory-heading .search { width: 100%; }
+  .search input { min-height: 2.15rem; padding: .35rem .6rem; font-size: .875rem; }
   .directory.fixed-rows th:last-child, .directory.fixed-rows td:last-child { width: 6.75rem; }
 }

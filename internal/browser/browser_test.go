@@ -851,6 +851,71 @@ func TestUIFixedRowHeight(t *testing.T) {
 	}
 }
 
+func TestFavicon(t *testing.T) {
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
+	for _, path := range []string{"/assets/favicon.svg", "/favicon.svg"} {
+		w := request(h, path, "")
+		if w.Code != http.StatusOK ||
+			w.Header().Get("Content-Type") != "image/svg+xml; charset=utf-8" ||
+			!strings.Contains(w.Body.String(), "<svg") {
+			t.Fatalf("Unexpected %s response: %d, %v", path, w.Code, w.Header())
+		}
+	}
+	for _, page := range []string{"/_/", "/_/missing"} {
+		w := request(h, page, "")
+		if !strings.Contains(w.Body.String(), `<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">`) {
+			t.Errorf("Missing favicon link on %s", page)
+		}
+		if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self'") {
+			t.Errorf("CSP on %s does not allow self images: %q", page, csp)
+		}
+	}
+}
+
+func TestEntryIcons(t *testing.T) {
+	for _, tc := range []struct {
+		kind, name, want string
+	}{
+		{"folder", "docs", "folder"},
+		{"google-docs", "My résumé", "doc"},
+		{"google-sheets", "Table.XLSX", "sheet"},
+		{"google-slides", "Slides", "slides"},
+		{"file", "report.DOCX", "doc"},
+		{"file", "budget.xlsx", "sheet"},
+		{"file", "deck.pptx", "slides"},
+		{"file", "config.yaml", "code"},
+		{"file", "data.JSON", "code"},
+		{"file", "main.go", "code"},
+		{"file", "demo.mp4", "video"},
+		{"file", "track.flac", "audio"},
+		{"file", "release.tar.gz", "archive"},
+		{"file", "backup.7z", "archive"},
+		{"file", "readme.txt", "file"},
+		{"file", "LICENSE", "file"},
+		// Extension-only for non-Workspace files (even if filename looks like docs without extension)
+		{"file", "Spreadsheet", "file"},
+	} {
+		if got := iconForEntry(tc.kind, tc.name); got != tc.want {
+			t.Errorf("iconForEntry(%q, %q) = %q, want %q", tc.kind, tc.name, got, tc.want)
+		}
+	}
+
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
+	html := request(h, "/_/", "").Body.String()
+	for _, want := range []string{
+		`<symbol id="icon-folder"`,
+		`<use href="#icon-folder"></use>`,
+		`<use href="#icon-doc"></use>`,
+		`<use href="#icon-sheet"></use>`,
+		`<use href="#icon-slides"></use>`,
+		`<use href="#icon-file"></use>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("Directory HTML missing %s", want)
+		}
+	}
+}
+
 type streamBody struct {
 	remaining   int
 	largestRead int
