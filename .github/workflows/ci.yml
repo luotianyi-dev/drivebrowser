@@ -1,14 +1,16 @@
-name: Docker
+name: CI
 
 on:
   push:
     branches:
       - main
+      - dev
     tags:
       - 'v*'
   pull_request:
     branches:
       - main
+      - dev
   workflow_dispatch:
 
 permissions:
@@ -40,6 +42,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ github.ref_type == 'tag' && 0 || 1 }}
 
       - name: Compute build metadata
         id: buildinfo
@@ -48,8 +52,13 @@ jobs:
           short_sha="${GITHUB_SHA:0:7}"
           version=""
           branch=""
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+          is_main_tag="false"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version="${GITHUB_REF_NAME}"
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+              is_main_tag="true"
+            fi
           else
             branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           fi
@@ -58,6 +67,7 @@ jobs:
             echo "branch=${branch}"
             echo "commit=${short_sha}"
             echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "is_main_tag=${is_main_tag}"
           } >> "${GITHUB_OUTPUT}"
 
       - name: Set up Docker Buildx
@@ -79,11 +89,11 @@ jobs:
           flavor: |
             latest=auto
           tags: |
-            type=ref,event=branch
+            type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
             type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix=sha-
+            type=semver,pattern={{version}},enable=${{ steps.buildinfo.outputs.is_main_tag }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.buildinfo.outputs.is_main_tag }}
+            type=sha,prefix=
 
       - name: Build and push multi-architecture image
         uses: docker/build-push-action@v6
@@ -100,3 +110,54 @@ jobs:
             BUILD_TIME=${{ steps.buildinfo.outputs.build_time }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  release:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag is on main
+        id: check
+        shell: bash
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "is_main_tag=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "is_main_tag=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Set up Go
+        if: steps.check.outputs.is_main_tag == 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build release binaries
+        if: steps.check.outputs.is_main_tag == 'true'
+        shell: bash
+        run: |
+          make build-all \
+            VERSION="${GITHUB_REF_NAME}" \
+            BRANCH="" \
+            COMMIT="${GITHUB_SHA:0:7}" \
+            BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Create GitHub Release
+        if: steps.check.outputs.is_main_tag == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          flags=(--title "${GITHUB_REF_NAME}" --generate-notes)
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "${GITHUB_REF_NAME}" dist/drivebrowser-* "${flags[@]}"
