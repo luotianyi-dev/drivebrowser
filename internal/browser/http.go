@@ -41,12 +41,13 @@ func readAsset(name string) []byte {
 }
 
 type Footer struct {
-	Version   string
-	Commit    string
-	BuildTime string
-	GoVersion string
-	ShowDebug bool
-	ABVersion string
+	Version    string
+	Commit     string
+	ShowCommit bool
+	BuildTime  string
+	GoVersion  string
+	ShowDebug  bool
+	ABVersion  string
 }
 
 func (f Footer) HasContent() bool {

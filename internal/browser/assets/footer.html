@@ -4,9 +4,9 @@
   <div class="shell footer-inner">
     {{if .Version}}
     <div class="footer-meta">
-      <span>drivebrowser {{.Version}}</span>
+      <span>{{.Version}}</span>
       {{if .ShowDebug}}
-        {{if .Commit}}<span>commit {{.Commit}}</span>{{end}}
+        {{if and .ShowCommit .Commit}}<span>commit {{.Commit}}</span>{{end}}
         {{if .BuildTime}}<span>built {{.BuildTime}}</span>{{end}}
         {{if .GoVersion}}<span>{{.GoVersion}}</span>{{end}}
       {{end}}

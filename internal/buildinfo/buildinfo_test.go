@@ -16,13 +16,33 @@ func TestResolveBuildInfo(t *testing.T) {
 		},
 	}
 
-	got := resolve(" v1.2.3 ", " 0123456789abcdef0123456789abcdef01234567 ", " 2026-12-08T12:00:00Z ", bi, "go1.25.0")
-	if got.Version != "v1.2.3" || got.Commit != "0123456" || got.BuildTime != "2026-12-08T12:00:00Z" || got.GoVersion != "go1.26.5" {
-		t.Fatalf("Unexpected ldflags resolution: %+v", got)
+	got := resolve(" v1.2.3 ", " main ", " 0123456789abcdef0123456789abcdef01234567 ", " 2026-12-08T12:00:00Z ", bi, "go1.25.0")
+	if got.Version != "v1.2.3" || !got.IsTag || got.Commit != "0123456" || got.BuildTime != "2026-12-08T12:00:00Z" || got.GoVersion != "go1.26.5" {
+		t.Fatalf("Unexpected tag build resolution: %+v", got)
 	}
 
-	got = resolve("", "", "", bi, "go1.25.0")
-	if got.Version != "v0.9.0" || got.Commit != "1717ad4-dirty" || got.BuildTime != "2026-12-08T10:00:00Z" || got.GoVersion != "go1.26.5" {
+	got = resolve("", "main", "ce31aa2abcdef", "", nil, "go1.26.5")
+	if got.Version != "ce31aa2" || got.IsTag || got.Commit != "ce31aa2" || got.GoVersion != "go1.26.5" {
+		t.Fatalf("Unexpected main branch resolution: %+v", got)
+	}
+
+	got = resolve("", "main", "", "", nil, "go1.26.5")
+	if got.Version != "main" || got.IsTag || got.Commit != "" {
+		t.Fatalf("Unexpected main branch without commit resolution: %+v", got)
+	}
+
+	got = resolve("", " dev/ci ", "ce31aa2", "", nil, "go1.26.5")
+	if got.Version != "dev/ci (ce31aa2)" || got.IsTag || got.Commit != "ce31aa2" {
+		t.Fatalf("Unexpected non-main branch resolution: %+v", got)
+	}
+
+	got = resolve("", "dev/ci", "", "", nil, "go1.26.5")
+	if got.Version != "dev/ci" || got.IsTag || got.Commit != "" {
+		t.Fatalf("Unexpected non-main branch without commit resolution: %+v", got)
+	}
+
+	got = resolve("", "", "", "", bi, "go1.25.0")
+	if got.Version != "v0.9.0" || !got.IsTag || got.Commit != "1717ad4-dirty" || got.BuildTime != "2026-12-08T10:00:00Z" || got.GoVersion != "go1.26.5" {
 		t.Fatalf("Unexpected debug.BuildInfo fallback: %+v", got)
 	}
 
@@ -33,13 +53,13 @@ func TestResolveBuildInfo(t *testing.T) {
 			{Key: "vcs.modified", Value: "false"},
 		},
 	}
-	got = resolve("", "", "", devel, "go1.26.5")
-	if got.Version != "dev" || got.Commit != "abcdef1" || got.BuildTime != "" || got.GoVersion != "go1.26.5" {
+	got = resolve("", "", "", "", devel, "go1.26.5")
+	if got.Version != "abcdef1" || got.IsTag || got.Commit != "abcdef1" || got.BuildTime != "" || got.GoVersion != "go1.26.5" {
 		t.Fatalf("Unexpected devel fallback: %+v", got)
 	}
 
-	got = resolve("", "v1.0.0-dirty", "", nil, "go1.26.5")
-	if got.Version != "dev" || got.Commit != "v1.0.0-dirty" || got.BuildTime != "" || got.GoVersion != "go1.26.5" {
-		t.Fatalf("Unexpected nil BuildInfo fallback: %+v", got)
+	got = resolve("", "", "", "", nil, "go1.26.5")
+	if got.Version != "dev" || got.IsTag || got.Commit != "" || got.BuildTime != "" || got.GoVersion != "go1.26.5" {
+		t.Fatalf("Unexpected nil BuildInfo fallback with empty commit: %+v", got)
 	}
 }

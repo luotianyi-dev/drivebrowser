@@ -508,17 +508,21 @@ func TestDownloadFallbackHeaders(t *testing.T) {
 
 func TestFooterVersionAndDebugInfo(t *testing.T) {
 	base := Footer{
-		Version:   "v1.2.3",
-		Commit:    "1717ad4",
-		BuildTime: "2026-12-08T12:00:00Z",
-		GoVersion: "go1.26.5",
+		Version:    "v1.2.3",
+		Commit:     "1717ad4",
+		ShowCommit: true,
+		BuildTime:  "2026-12-08T12:00:00Z",
+		GoVersion:  "go1.26.5",
 	}
 
 	hiddenDebug := New(fixture(), "Drivebrowser", nil, nil, true, base)
 	for _, path := range []string{"/_/", "/_/missing"} {
 		body := request(hiddenDebug, path, "").Body.String()
-		if !strings.Contains(body, `<footer class="site-footer">`) || !strings.Contains(body, "drivebrowser v1.2.3") {
+		if !strings.Contains(body, `<footer class="site-footer">`) || !strings.Contains(body, "<span>v1.2.3</span>") {
 			t.Errorf("Expected version in footer on %s: %s", path, body)
+		}
+		if strings.Contains(body, "drivebrowser v1.2.3") {
+			t.Errorf("Unexpected drivebrowser prefix in footer on %s: %s", path, body)
 		}
 		for _, secret := range []string{"commit 1717ad4", "built 2026-12-08T12:00:00Z", "go1.26.5"} {
 			if strings.Contains(body, secret) {
@@ -532,15 +536,43 @@ func TestFooterVersionAndDebugInfo(t *testing.T) {
 	shownDebug := New(fixture(), "Drivebrowser", nil, nil, true, withDebug)
 	for _, path := range []string{"/_/", "/_/missing"} {
 		body := request(shownDebug, path, "").Body.String()
-		for _, want := range []string{"drivebrowser v1.2.3", "commit 1717ad4", "built 2026-12-08T12:00:00Z", "go1.26.5"} {
+		if strings.Contains(body, "drivebrowser ") {
+			t.Errorf("Unexpected drivebrowser prefix in footer on %s: %s", path, body)
+		}
+		for _, want := range []string{"<span>v1.2.3</span>", "commit 1717ad4", "built 2026-12-08T12:00:00Z", "go1.26.5"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("Expected %q in footer on %s: %s", want, path, body)
 			}
 		}
 	}
 
+	for _, branchVer := range []string{"ce31aa2", "dev/ci (ce31aa2)"} {
+		branchHandler := New(fixture(), "Drivebrowser", nil, nil, true, Footer{
+			Version:    branchVer,
+			Commit:     "ce31aa2",
+			ShowCommit: false,
+			BuildTime:  "2026-12-08T12:00:00Z",
+			GoVersion:  "go1.26.5",
+			ShowDebug:  true,
+		})
+		for _, path := range []string{"/_/", "/_/missing"} {
+			body := request(branchHandler, path, "").Body.String()
+			if !strings.Contains(body, "<span>"+branchVer+"</span>") {
+				t.Errorf("Expected branch version %q in footer on %s: %s", branchVer, path, body)
+			}
+			if strings.Contains(body, "commit ") {
+				t.Errorf("Unexpected commit in branch footer on %s: %s", path, body)
+			}
+			for _, want := range []string{"built 2026-12-08T12:00:00Z", "go1.26.5"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("Expected %q in branch footer on %s: %s", want, path, body)
+				}
+			}
+		}
+	}
+
 	escaped := New(fixture(), "Drivebrowser", nil, nil, true, Footer{Version: "v1.0<script>"})
-	if body := request(escaped, "/_/", "").Body.String(); !strings.Contains(body, "drivebrowser v1.0&lt;script&gt;") {
+	if body := request(escaped, "/_/", "").Body.String(); !strings.Contains(body, "<span>v1.0&lt;script&gt;</span>") {
 		t.Errorf("Expected escaped footer version, got %s", body)
 	}
 }

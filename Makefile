@@ -3,11 +3,12 @@ DIST_DIR ?= dist
 GO ?= go
 BUILDINFO_PKG := drivebrowser/internal/buildinfo
 
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-COMMIT ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || true)
+BRANCH ?= $(shell git symbolic-ref --short HEAD 2>/dev/null || true)
+COMMIT ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || true)
 BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
-LDFLAGS := -s -w -X $(BUILDINFO_PKG).Version=$(VERSION) -X $(BUILDINFO_PKG).Commit=$(COMMIT) -X $(BUILDINFO_PKG).BuildTime=$(BUILD_TIME)
+LDFLAGS := -s -w -X '$(BUILDINFO_PKG).Version=$(VERSION)' -X '$(BUILDINFO_PKG).Branch=$(BRANCH)' -X '$(BUILDINFO_PKG).Commit=$(COMMIT)' -X '$(BUILDINFO_PKG).BuildTime=$(BUILD_TIME)'
 PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 .DEFAULT_GOAL := build

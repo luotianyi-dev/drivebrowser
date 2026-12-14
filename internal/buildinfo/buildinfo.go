@@ -8,6 +8,7 @@ import (
 
 var (
 	Version   = ""
+	Branch    = ""
 	Commit    = ""
 	BuildTime = ""
 )
@@ -15,32 +16,31 @@ var (
 type Info struct {
 	Version   string
 	Commit    string
+	IsTag     bool
 	BuildTime string
 	GoVersion string
 }
 
 func Current() Info {
 	bi, _ := debug.ReadBuildInfo()
-	return resolve(Version, Commit, BuildTime, bi, runtime.Version())
+	return resolve(Version, Branch, Commit, BuildTime, bi, runtime.Version())
 }
 
-func resolve(version, commit, buildTime string, bi *debug.BuildInfo, fallbackGoVersion string) Info {
+func resolve(version, branch, commit, buildTime string, bi *debug.BuildInfo, fallbackGoVersion string) Info {
 	version = strings.TrimSpace(version)
+	branch = strings.TrimSpace(branch)
 	commit = strings.TrimSpace(commit)
 	buildTime = strings.TrimSpace(buildTime)
 
 	info := Info{
-		Version:   version,
 		BuildTime: buildTime,
 		GoVersion: fallbackGoVersion,
 	}
 
-	var vcsRevision, vcsTime string
+	var mainVersion, vcsRevision, vcsTime string
 	var vcsModified bool
 	if bi != nil {
-		if info.Version == "" && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
-			info.Version = bi.Main.Version
-		}
+		mainVersion = bi.Main.Version
 		if bi.GoVersion != "" {
 			info.GoVersion = bi.GoVersion
 		}
@@ -56,14 +56,42 @@ func resolve(version, commit, buildTime string, bi *debug.BuildInfo, fallbackGoV
 		}
 	}
 
-	if info.Version == "" {
-		info.Version = "dev"
-	}
 	if commit != "" {
 		info.Commit = shortCommit(commit, false)
 	} else if vcsRevision != "" {
 		info.Commit = shortCommit(vcsRevision, vcsModified)
 	}
+
+	switch {
+	case version != "":
+		info.Version = version
+		info.IsTag = true
+	case mainVersion != "" && mainVersion != "(devel)":
+		info.Version = mainVersion
+		info.IsTag = true
+	case branch == "main":
+		if info.Commit != "" {
+			info.Version = info.Commit
+		} else {
+			info.Version = "main"
+		}
+		info.IsTag = false
+	case branch != "":
+		if info.Commit != "" {
+			info.Version = branch + " (" + info.Commit + ")"
+		} else {
+			info.Version = branch
+		}
+		info.IsTag = false
+	default:
+		if info.Commit != "" {
+			info.Version = info.Commit
+		} else {
+			info.Version = "dev"
+		}
+		info.IsTag = false
+	}
+
 	if info.BuildTime == "" {
 		info.BuildTime = vcsTime
 	}

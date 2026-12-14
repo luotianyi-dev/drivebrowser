@@ -46,13 +46,16 @@ jobs:
         shell: bash
         run: |
           short_sha="${GITHUB_SHA:0:7}"
+          version=""
+          branch=""
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             version="${GITHUB_REF_NAME}"
           else
-            version="${GITHUB_REF_NAME}-${short_sha}"
+            branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           fi
           {
             echo "version=${version}"
+            echo "branch=${branch}"
             echo "commit=${short_sha}"
             echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >> "${GITHUB_OUTPUT}"
@@ -92,6 +95,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ steps.buildinfo.outputs.version }}
+            BRANCH=${{ steps.buildinfo.outputs.branch }}
             COMMIT=${{ steps.buildinfo.outputs.commit }}
             BUILD_TIME=${{ steps.buildinfo.outputs.build_time }}
           cache-from: type=gha

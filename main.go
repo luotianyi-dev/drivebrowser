@@ -22,7 +22,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
-		slog.Error("Drivebrowser stopped", "error", err)
+		slog.Error("drivebrowser stopped", "error", err)
 		os.Exit(1)
 	}
 }
@@ -49,12 +49,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	info := buildinfo.Current()
 	footer := browser.Footer{
-		Version:   info.Version,
-		Commit:    info.Commit,
-		BuildTime: info.BuildTime,
-		GoVersion: info.GoVersion,
-		ShowDebug: cfg.Footer.ShowDebug,
-		ABVersion: cfg.Footer.ABVersion,
+		Version:    info.Version,
+		Commit:     info.Commit,
+		ShowCommit: info.IsTag,
+		BuildTime:  info.BuildTime,
+		GoVersion:  info.GoVersion,
+		ShowDebug:  cfg.Footer.ShowDebug,
+		ABVersion:  cfg.Footer.ABVersion,
 	}
 	server := &http.Server{
 		Handler:           browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer),
@@ -72,7 +73,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		shutdown <- nil
 	}()
-	slog.Info("Drivebrowser listening", "address", listener.Addr())
+	slog.Info("drivebrowser listening", "address", listener.Addr())
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
