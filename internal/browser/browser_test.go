@@ -1185,9 +1185,9 @@ func TestDownloadDomainSelector(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		`<script src="/assets/download-domain.js" defer></script>`,
-		`<option value="browse.example.test" data-prefix="" selected>browse.example.test</option>`,
-		`<option value="dl1.example.test" data-prefix="//dl1.example.test">dl1.example.test</option>`,
-		`<option value="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443">https://dl2.example.test:8443</option>`,
+		`data-download-domain-option="browse.example.test" data-prefix="" aria-selected="true"`,
+		`data-download-domain-option="dl1.example.test" data-prefix="//dl1.example.test" aria-selected="false"`,
+		`data-download-domain-option="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443" aria-selected="false"`,
 		`<a class="item" href="/_/zero" data-href="/_/zero" title="zero">`,
 		`<a class="item" href="/_/public%20space/" title="public space">`,
 	} {
@@ -1203,7 +1203,7 @@ func TestDownloadDomainSelector(t *testing.T) {
 	h.ServeHTTP(w, r)
 	body = w.Body.String()
 	for _, want := range []string{
-		`<option value="dl1.example.test" data-prefix="//dl1.example.test" selected>dl1.example.test</option>`,
+		`data-download-domain-option="dl1.example.test" data-prefix="//dl1.example.test" aria-selected="true"`,
 		`<a class="item" href="//dl1.example.test/_/zero" data-href="/_/zero" title="zero">`,
 		`<a class="item" href="/_/public%20space/" title="public space">`,
 	} {
@@ -1218,7 +1218,7 @@ func TestDownloadDomainSelector(t *testing.T) {
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	body = w.Body.String()
-	if !strings.Contains(body, `<option value="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443" selected>`) ||
+	if !strings.Contains(body, `data-download-domain-option="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443" aria-selected="true"`) ||
 		!strings.Contains(body, `<a class="item" href="https://dl2.example.test:8443/_/zero" data-href="/_/zero" title="zero">`) {
 		t.Fatalf("Explicit-scheme cookie selection failed: %s", body)
 	}
@@ -1229,7 +1229,7 @@ func TestDownloadDomainSelector(t *testing.T) {
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	body = w.Body.String()
-	if !strings.Contains(body, `<option value="browse.example.test" data-prefix="" selected>`) ||
+	if !strings.Contains(body, `data-download-domain-option="browse.example.test" data-prefix="" aria-selected="true"`) ||
 		!strings.Contains(body, `<a class="item" href="/_/zero" data-href="/_/zero" title="zero">`) {
 		t.Fatalf("Invalid cookie should fall back to current host")
 	}
@@ -1239,8 +1239,8 @@ func TestDownloadDomainSelector(t *testing.T) {
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	body = w.Body.String()
-	if strings.Count(body, `value="dl1.example.test"`) != 1 ||
-		!strings.Contains(body, `<option value="dl1.example.test" data-prefix="" selected>dl1.example.test</option>`) {
+	if strings.Count(body, `data-download-domain-option="dl1.example.test"`) != 1 ||
+		!strings.Contains(body, `data-download-domain-option="dl1.example.test" data-prefix="" aria-selected="true"`) {
 		t.Fatalf("Configured current host was duplicated or not selected")
 	}
 

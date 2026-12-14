@@ -34,14 +34,30 @@
       </label>
       {{end}}
       {{if .DownloadDomains}}
-      <label class="download-domain" data-download-domain hidden>
+      <div class="download-domain" data-download-domain hidden>
         <span class="download-domain-label">{{.T.DownloadServerLabel}}</span>
-        <select aria-label="{{.T.DownloadServerLabel}}">
-          {{range .DownloadDomains}}
-          <option value="{{.Value}}" data-prefix="{{.Prefix}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
-          {{end}}
-        </select>
-      </label>
+        <div class="dropdown-control">
+          <button type="button" class="dropdown-trigger" data-download-domain-trigger aria-haspopup="listbox" aria-expanded="false" aria-label="{{.T.DownloadServerLabel}}">
+            <span class="dropdown-current" data-download-domain-current>{{range .DownloadDomains}}{{if .Selected}}{{.Label}}{{end}}{{end}}</span>
+            <!-- Icons from Lucide (https://lucide.dev), ISC License -->
+            <svg class="dropdown-chevron" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6"/>
+            </svg>
+          </button>
+          <ul class="dropdown-menu" data-download-domain-menu role="listbox" aria-label="{{.T.DownloadServerLabel}}" hidden>
+            {{range .DownloadDomains}}
+            <li role="presentation">
+              <button type="button" class="dropdown-option" role="option" data-download-domain-option="{{.Value}}" data-prefix="{{.Prefix}}" aria-selected="{{if .Selected}}true{{else}}false{{end}}">
+                <span class="dropdown-option-label">{{.Label}}</span>
+                <svg class="dropdown-check" aria-hidden="true" viewBox="0 0 24 24"{{if not .Selected}} hidden{{end}}>
+                  <path d="M20 6 9 17l-5-5"/>
+                </svg>
+              </button>
+            </li>
+            {{end}}
+          </ul>
+        </div>
+      </div>
       {{end}}
     </div>
     {{if .Entries}}
