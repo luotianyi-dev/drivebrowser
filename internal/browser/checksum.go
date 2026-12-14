@@ -70,9 +70,10 @@ func isChecksumFilename(name string) bool {
 }
 
 type checksumBlock struct {
-	Name    string
-	Href    string
-	Content string
+	Name         string
+	Href         string
+	DownloadHref string
+	Content      string
 }
 
 func (h *Handler) loadChecksums(ctx context.Context, entries []entry) []checksumBlock {
@@ -92,9 +93,10 @@ func (h *Handler) loadChecksums(ctx context.Context, entries []entry) []checksum
 			continue
 		}
 		blocks = append(blocks, checksumBlock{
-			Name:    item.Name,
-			Href:    item.Href,
-			Content: content,
+			Name:         item.Name,
+			Href:         item.Href,
+			DownloadHref: item.DownloadHref,
+			Content:      content,
 		})
 	}
 	return blocks

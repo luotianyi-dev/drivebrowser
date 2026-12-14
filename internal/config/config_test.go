@@ -122,7 +122,7 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 		cfg.UI.TitleSeparator != "·" ||
 		cfg.UI.TitleHomeMode != HomeTitleRootAndSite ||
 		cfg.UI.BreadcrumbHomeMode != BreadcrumbRootCustom ||
-		cfg.UI.BreadcrumbHomeText != "Home" ||
+		cfg.UI.BreadcrumbHomeText != "首页" ||
 		!cfg.UI.FilelistHeightFixed ||
 		!cfg.UI.FilelistSizeUnitSI ||
 		cfg.UI.FilelistSizeMaxUnit != SizeMaxUnitT ||
@@ -328,5 +328,121 @@ footer_custom_html_file = "partials/footer.html"
 	}
 	if _, err := cfg.FooterCustomHTML(); err == nil {
 		t.Fatal("Expected error for missing footer_custom_html_file")
+	}
+}
+
+func TestDownloadDomainsConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "drivebrowser.toml")
+	content := `
+[server]
+download_domains = ["CDN1.example.com", "https://cdn2.example.com:8443", "cdn1.example.com"]
+
+[google]
+service_account_file = "sa.json"
+root_folder_id = "root"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTOML := []string{"cdn1.example.com", "https://cdn2.example.com:8443"}
+	if !slices.Equal(cfg.Server.DownloadDomains, wantTOML) {
+		t.Fatalf("TOML DownloadDomains = %v, want %v", cfg.Server.DownloadDomains, wantTOML)
+	}
+
+	env["DRIVEBROWSER_DOWNLOAD_DOMAINS"] = "mirror1.test, http://mirror2.test:8080, MIRROR1.test"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEnv := []string{"mirror1.test", "http://mirror2.test:8080"}
+	if !slices.Equal(cfg.Server.DownloadDomains, wantEnv) {
+		t.Fatalf("Env DownloadDomains = %v, want %v", cfg.Server.DownloadDomains, wantEnv)
+	}
+
+	cfg, err = load([]string{"--config", path, "--download-domain", "cli1.test", "--download-domain", "https://cli2.test"}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCLI := []string{"cli1.test", "https://cli2.test"}
+	if !slices.Equal(cfg.Server.DownloadDomains, wantCLI) {
+		t.Fatalf("CLI DownloadDomains = %v, want %v", cfg.Server.DownloadDomains, wantCLI)
+	}
+
+	// Empty CLI flag clears configured domains.
+	cfg, err = load([]string{"--config", path, "--download-domain", ""}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Server.DownloadDomains) != 0 {
+		t.Fatalf("Cleared DownloadDomains = %v, want empty", cfg.Server.DownloadDomains)
+	}
+
+	// Invalid env and domain values fail validation.
+	for _, invalid := range []string{"a.test,,b.test", "ftp://bad.test", "bad.test/path", "user@bad.test"} {
+		env["DRIVEBROWSER_DOWNLOAD_DOMAINS"] = invalid
+		if _, err := load([]string{"--config", path}, io.Discard, lookup); err == nil {
+			t.Errorf("Expected error for DRIVEBROWSER_DOWNLOAD_DOMAINS=%q", invalid)
+		}
+	}
+}
+
+func TestI18nConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "drivebrowser.toml")
+	content := `
+[google]
+service_account_file = "sa.json"
+root_folder_id = "root"
+
+[ui]
+site_name = "默认站点"
+breadcrumb_home_text = "全部文件"
+
+[i18n.en]
+site_name = "English Site"
+breadcrumb_home_text = "All Files"
+
+[i18n.zh-Hans]
+site_name = "简体站点"
+
+[i18n.zh-Hant]
+site_name = "繁體站點"
+breadcrumb_home_text = "所有檔案"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.I18n.EN.SiteName != "English Site" || cfg.I18n.EN.BreadcrumbHomeText != "All Files" ||
+		cfg.I18n.ZhHans.SiteName != "简体站点" || cfg.I18n.ZhHans.BreadcrumbHomeText != "" ||
+		cfg.I18n.ZhHant.SiteName != "繁體站點" || cfg.I18n.ZhHant.BreadcrumbHomeText != "所有檔案" {
+		t.Fatalf("Unexpected TOML i18n config: %+v", cfg.I18n)
+	}
+
+	env["DRIVEBROWSER_I18N_EN_SITE_NAME"] = "Env English"
+	env["DRIVEBROWSER_I18N_ZH_HANS_BREADCRUMB_HOME_TEXT"] = "环境变量首页"
+	env["DRIVEBROWSER_I18N_ZH_HANT_SITE_NAME"] = "環境變數站點"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.I18n.EN.SiteName != "Env English" ||
+		cfg.I18n.ZhHans.BreadcrumbHomeText != "环境变量首页" ||
+		cfg.I18n.ZhHant.SiteName != "環境變數站點" {
+		t.Fatalf("Unexpected env i18n overrides: %+v", cfg.I18n)
 	}
 }

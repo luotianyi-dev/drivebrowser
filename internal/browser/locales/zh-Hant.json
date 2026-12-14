@@ -1,0 +1,41 @@
+{
+  "language_label": "語言",
+  "breadcrumb_label": "階層連結",
+  "breadcrumb_home": "首頁",
+  "search_placeholder": "搜尋目前目錄",
+  "download_server_label": "下載伺服器",
+  "folder_contents_label": "目錄內容",
+  "column_name": "檔案名稱",
+  "column_size": "大小",
+  "folder_prefix": "資料夾：",
+  "no_search_results": "沒有符合搜尋條件的項目。",
+  "empty_folder": "目前目錄為空。",
+  "checksums_label": "校驗檔案",
+  "copy": "複製",
+  "copied": "已複製",
+  "copy_failed": "複製失敗",
+  "back_to_root": "返回根目錄",
+  "http_status": {
+    "400": "錯誤的要求",
+    "404": "找不到",
+    "405": "不允許的方法",
+    "406": "無法接受",
+    "409": "衝突",
+    "416": "無法滿足要求的範圍",
+    "500": "內部伺服器錯誤",
+    "502": "不正確的閘道"
+  },
+  "errors": {
+    "method_not_allowed": "此服務僅支援 GET 與 HEAD 請求。",
+    "not_found": "找不到請求的資源。",
+    "conflict": "此路徑下存在多個同名的 Google Drive 項目。",
+    "resolve_failed": "Google Drive 無法解析此路徑。",
+    "not_acceptable": "此目錄僅提供 HTML 或 Drivebrowser JSON 格式。",
+    "invalid_host": "請求的主機名稱無效。",
+    "list_failed": "Google Drive 無法列出此目錄的內容。",
+    "render_failed": "無法算繪目錄頁面。",
+    "range_not_satisfiable": "請求的位元組範圍超出了檔案大小。",
+    "download_failed": "Google Drive 無法下載此檔案。",
+    "export_failed": "Google Drive 無法匯出此文件。"
+  }
+}

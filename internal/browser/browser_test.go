@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestSiteNameInHTML(t *testing.T) {
 		status      int
 	}{
 		{"/_/", "Team Drive", http.StatusOK},
-		{"/_/missing", "Not Found", http.StatusNotFound},
+		{"/_/missing", "未找到", http.StatusNotFound},
 	} {
 		w := request(h, page.path, "")
 		const escapedName = "Library &lt;Archive&gt; &amp; Files"
@@ -129,10 +130,10 @@ func TestRoutesAndVisibility(t *testing.T) {
 		{"/_/public%20space/A%2520%20report.txt/?q=%2F", 307, "/_/public%20space/A%2520%20report.txt?q=%2F"},
 		{"/_/public%20space/A%2520%20report.txt", 200, "pct"},
 		{"/_/public%20space/a%2Fb", 200, "slash"},
-		{"/_/public%20space/nested/", 200, "This folder is empty."},
+		{"/_/public%20space/nested/", 200, "当前目录为空。"},
 		{"/_/masked/", 200, "visible"},
 		{"/_/hidden.tmp", 200, "masked-file"},
-		{"/_/duplicate/", 409, "same name"},
+		{"/_/duplicate/", 409, "多个同名"},
 		{"/_/public%20space/%2e%2e/", 404, ""},
 		{"/_/./", 404, ""},
 		{"/_/public%20space//nested/", 404, ""},
@@ -195,7 +196,7 @@ func TestDirectoryJSONAndSchema(t *testing.T) {
 	schemaURL := origin + schemaPath
 	if w.Code != 200 || w.Header().Get("Content-Type") != listingType ||
 		w.Header().Get("Link") != "<"+schemaURL+`>; rel="describedby"` ||
-		w.Header().Get("Vary") != "Accept, Forwarded, X-Forwarded-Proto" {
+		w.Header().Get("Vary") != "Accept" {
 		t.Fatalf("Unexpected JSON response: %d, %v", w.Code, w.Header())
 	}
 	var response map[string]json.RawMessage
@@ -271,7 +272,7 @@ func TestAcceptPreferences(t *testing.T) {
 		}
 	}
 	w := request(New(fixture(), "Drivebrowser", nil, nil, true, Footer{}), "/_/", "image/png")
-	if w.Code != 406 || w.Header().Get("Vary") != "Accept, Forwarded, X-Forwarded-Proto" {
+	if w.Code != 406 || w.Header().Get("Vary") != "Accept, Accept-Language, Cookie" {
 		t.Errorf("Unacceptable representation returned %d, %v", w.Code, w.Header())
 	}
 }
@@ -363,7 +364,7 @@ func TestDownloadAndExportResponses(t *testing.T) {
 		return nil, errors.New("MOCK_UPSTREAM_PAYLOAD")
 	}
 	w := request(New(d, "Drivebrowser", nil, nil, true, Footer{}), "/_/Slides", "")
-	if w.Code != 502 || !strings.Contains(w.Body.String(), "could not export") || strings.Contains(w.Body.String(), "MOCK_UPSTREAM_PAYLOAD") {
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "无法导出") || strings.Contains(w.Body.String(), "MOCK_UPSTREAM_PAYLOAD") {
 		t.Errorf("Unexpected upstream error response: %d %s", w.Code, w.Body)
 	}
 }
@@ -772,8 +773,8 @@ func TestUIHomeTitleAndSeparator(t *testing.T) {
 			name:          "error_page_escaped_separator",
 			ui:            UI{TitleSeparator: "& >"},
 			path:          "/_/missing",
-			wantPageTitle: "<title>Not Found &amp; &gt; Site &lt;Name&gt;</title>",
-			wantHeading:   "<h1>Not Found</h1>",
+			wantPageTitle: "<title>未找到 &amp; &gt; Site &lt;Name&gt;</title>",
+			wantHeading:   "<h1>未找到</h1>",
 		},
 	} {
 		h := New(d, site, nil, nil, true, Footer{}).WithUI(tc.ui)
@@ -796,7 +797,7 @@ func TestUIBreadcrumbRootModes(t *testing.T) {
 		{
 			name:      "default_custom_home",
 			ui:        DefaultUI(),
-			wantCrumb: `<a href="/_/">Home</a>`,
+			wantCrumb: `<a href="/_/">首页</a>`,
 		},
 		{
 			name:      "custom_text",
@@ -1167,6 +1168,196 @@ func TestChecksumDisplayFilteringAndLimits(t *testing.T) {
 	}
 	if w := request(h, "/assets/checksum.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
 		t.Fatalf("/assets/checksum.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+func TestDownloadDomainSelector(t *testing.T) {
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{}).
+		WithDownloadDomains([]string{"dl1.example.test", "https://dl2.example.test:8443", "dl1.example.test"})
+
+	// Default visit inserts current host first and selects it; links stay relative.
+	r := httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Vary") != "Accept, Accept-Language, Cookie" {
+		t.Fatalf("Unexpected response: %d, Vary=%q", w.Code, w.Header().Get("Vary"))
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`<script src="/assets/download-domain.js" defer></script>`,
+		`data-download-domain-option="browse.example.test" data-prefix="" aria-selected="true"`,
+		`data-download-domain-option="dl1.example.test" data-prefix="//dl1.example.test" aria-selected="false"`,
+		`data-download-domain-option="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443" aria-selected="false"`,
+		`<a class="item" href="/_/zero" data-href="/_/zero" title="zero">`,
+		`<a class="item" href="/_/public%20space/" title="public space">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Directory HTML missing %s", want)
+		}
+	}
+
+	// Cookie selects protocol-relative domain; only file links are rewritten.
+	r = httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	r.AddCookie(&http.Cookie{Name: downloadDomainCookie, Value: "dl1.example.test"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	for _, want := range []string{
+		`data-download-domain-option="dl1.example.test" data-prefix="//dl1.example.test" aria-selected="true"`,
+		`<a class="item" href="//dl1.example.test/_/zero" data-href="/_/zero" title="zero">`,
+		`<a class="item" href="/_/public%20space/" title="public space">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Cookie-selected HTML missing %s", want)
+		}
+	}
+
+	// Cookie selects explicit-scheme domain (URL-encoded).
+	r = httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	r.AddCookie(&http.Cookie{Name: downloadDomainCookie, Value: "https%3A%2F%2Fdl2.example.test%3A8443"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if !strings.Contains(body, `data-download-domain-option="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443" aria-selected="true"`) ||
+		!strings.Contains(body, `<a class="item" href="https://dl2.example.test:8443/_/zero" data-href="/_/zero" title="zero">`) {
+		t.Fatalf("Explicit-scheme cookie selection failed: %s", body)
+	}
+
+	// Disallowed cookie value falls back to current host.
+	r = httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	r.AddCookie(&http.Cookie{Name: downloadDomainCookie, Value: "evil.example.test"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if !strings.Contains(body, `data-download-domain-option="browse.example.test" data-prefix="" aria-selected="true"`) ||
+		!strings.Contains(body, `<a class="item" href="/_/zero" data-href="/_/zero" title="zero">`) {
+		t.Fatalf("Invalid cookie should fall back to current host")
+	}
+
+	// Visiting via an already-configured domain keeps configured order without duplicating.
+	r = httptest.NewRequest(http.MethodGet, "https://dl1.example.test/_/", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if strings.Count(body, `data-download-domain-option="dl1.example.test"`) != 1 ||
+		!strings.Contains(body, `data-download-domain-option="dl1.example.test" data-prefix="" aria-selected="true"`) {
+		t.Fatalf("Configured current host was duplicated or not selected")
+	}
+
+	// Single configured domain matching current host hides selector completely.
+	single := New(fixture(), "Drivebrowser", nil, nil, true, Footer{}).WithDownloadDomains([]string{"dl1.example.test"})
+	r = httptest.NewRequest(http.MethodGet, "https://dl1.example.test/_/", nil)
+	w = httptest.NewRecorder()
+	single.ServeHTTP(w, r)
+	if strings.Contains(w.Body.String(), "data-download-domain") || strings.Contains(w.Body.String(), "/assets/download-domain.js") {
+		t.Fatalf("Single effective domain should not render selector")
+	}
+
+	if w := request(h, "/assets/download-domain.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("/assets/download-domain.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+func TestI18nNegotiationAndRendering(t *testing.T) {
+	// Verify every locale catalog is complete.
+	for lang, cat := range catalogs {
+		for _, status := range []int{400, 404, 405, 406, 409, 416, 500, 502} {
+			if cat.HTTPStatus[strconv.Itoa(status)] == "" {
+				t.Errorf("Locale %s missing HTTP status %d", lang, status)
+			}
+		}
+		if cat.LanguageLabel == "" || cat.BreadcrumbHome == "" || cat.SearchPlaceholder == "" ||
+			cat.DownloadServerLabel == "" || cat.Copy == "" || cat.Copied == "" || cat.CopyFailed == "" ||
+			cat.BackToRoot == "" || cat.Errors.NotFound == "" || cat.Errors.ExportFailed == "" {
+			t.Errorf("Locale %s has empty required message fields", lang)
+		}
+	}
+
+	h := New(fixture(), "默认站点", nil, nil, true, Footer{}).
+		WithI18n(I18nOverrides{
+			EN:     LocaleOverrides{SiteName: "English Drive", BreadcrumbHomeText: "All Files"},
+			ZhHant: LocaleOverrides{SiteName: "繁體雲端硬碟"},
+		})
+
+	// Fallback language is zh-Hans when no cookie or Accept-Language matches.
+	r := httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/", nil)
+	r.Header.Set("Accept-Language", "fr-FR, de;q=0.8")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	for _, want := range []string{
+		`<html lang="zh-Hans">`,
+		`<a class="brand" href="/_/">默认站点</a>`,
+		`<a href="/_/">首页</a>`,
+		`data-sort="name">文件名</button>`,
+		`data-lang-option="zh-Hans" aria-selected="true"`,
+		`<script src="/assets/lang.js" defer></script>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Fallback zh-Hans HTML missing %s", want)
+		}
+	}
+
+	// Accept-Language selects zh-Hant with site_name override and built-in breadcrumb default.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/", nil)
+	r.Header.Set("Accept-Language", "en;q=0.5, zh-TW;q=0.9")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	for _, want := range []string{
+		`<html lang="zh-Hant">`,
+		`<a class="brand" href="/_/">繁體雲端硬碟</a>`,
+		`<a href="/_/">首頁</a>`,
+		`placeholder="搜尋目前目錄"`,
+		`data-sort="name">檔案名稱</button>`,
+		`data-lang-option="zh-Hant" aria-selected="true"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("zh-Hant HTML missing %s", want)
+		}
+	}
+
+	// Cookie overrides Accept-Language to English, including error page IIS status text.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/missing", nil)
+	r.Header.Set("Accept-Language", "zh-CN")
+	r.AddCookie(&http.Cookie{Name: langCookie, Value: "en"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	for _, want := range []string{
+		`<html lang="en">`,
+		`<title>Not Found · English Drive</title>`,
+		`<h1>Not Found</h1>`,
+		`<p>The requested item could not be found.</p>`,
+		`<a class="back-link" href="/_/">Back to root</a>`,
+		`data-lang-option="en" aria-selected="true"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("English error HTML missing %s", want)
+		}
+	}
+
+	// Traditional Chinese error page uses IIS-style status text.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/missing", nil)
+	r.AddCookie(&http.Cookie{Name: langCookie, Value: "zh-Hant"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if !strings.Contains(body, `<h1>找不到</h1>`) || !strings.Contains(body, `找不到請求的資源。`) {
+		t.Errorf("Unexpected zh-Hant 404 body: %s", body)
+	}
+
+	// English directory uses i18n.en breadcrumb_home_text override.
+	r = httptest.NewRequest(http.MethodGet, "http://internal.test/_/public%20space/", nil)
+	r.AddCookie(&http.Cookie{Name: langCookie, Value: "en"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `<a href="/_/">All Files</a>`) {
+		t.Errorf("English directory missing i18n breadcrumb override")
+	}
+
+	if w := request(h, "/assets/lang.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("/assets/lang.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -33,9 +35,10 @@ const (
 )
 
 type ServerConfig struct {
-	Listen          string `toml:"listen"`
-	PublicDirectory string `toml:"public_directory"`
-	StrictCSP       bool   `toml:"strict_csp"`
+	Listen          string   `toml:"listen"`
+	PublicDirectory string   `toml:"public_directory"`
+	StrictCSP       bool     `toml:"strict_csp"`
+	DownloadDomains []string `toml:"download_domains"`
 }
 
 type GoogleConfig struct {
@@ -67,11 +70,23 @@ type UIConfig struct {
 	FooterABTestHintText  string `toml:"footer_abtest_hint_text"`
 }
 
+type I18nLocaleConfig struct {
+	SiteName           string `toml:"site_name"`
+	BreadcrumbHomeText string `toml:"breadcrumb_home_text"`
+}
+
+type I18nConfig struct {
+	EN     I18nLocaleConfig `toml:"en"`
+	ZhHans I18nLocaleConfig `toml:"zh-Hans"`
+	ZhHant I18nLocaleConfig `toml:"zh-Hant"`
+}
+
 type Config struct {
 	Server ServerConfig `toml:"server"`
 	Google GoogleConfig `toml:"google"`
 	Rules  RulesConfig  `toml:"rules"`
 	UI     UIConfig     `toml:"ui"`
+	I18n   I18nConfig   `toml:"i18n"`
 }
 
 func Load(args []string, help io.Writer) (Config, error) {
@@ -87,6 +102,7 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	flags.StringVar(&cli.Server.Listen, "listen", "", "address to listen on (default 127.0.0.1:6742)")
 	flags.StringVar(&cli.Server.PublicDirectory, "public-directory", "", "directory of public static files to serve at runtime")
 	flags.BoolVar(&cli.Server.StrictCSP, "strict-csp", true, "enable strict Content-Security-Policy (default true)")
+	flags.Func("download-domain", "allowed file download domain, host[:port] or http(s)://host[:port] (repeatable, empty to clear)", appendRule(&cli.Server.DownloadDomains))
 	flags.StringVar(&cli.Google.ServiceAccountFile, "service-account-file", "", "path to the Service Account JSON file")
 	flags.StringVar(&cli.Google.ImpersonateUser, "impersonate-user", "", "Google Workspace user email to impersonate")
 	flags.StringVar(&cli.Google.RootFolderID, "root-folder-id", "", "Google Drive root folder ID")
@@ -121,7 +137,7 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			TitleSeparator:        "·",
 			TitleHomeMode:         HomeTitleRootAndSite,
 			BreadcrumbHomeMode:    BreadcrumbRootCustom,
-			BreadcrumbHomeText:    "Home",
+			BreadcrumbHomeText:    "首页",
 			FilelistHeightFixed:   true,
 			FilelistSizeUnitSI:    true,
 			FilelistSizeMaxUnit:   SizeMaxUnitT,
@@ -161,6 +177,12 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		{"", "UI_FOOTER_CUSTOM_HTML", &cfg.UI.FooterCustomHTML, ""},
 		{"", "UI_FOOTER_CUSTOM_HTML_FILE", &cfg.UI.FooterCustomHTMLFile, ""},
 		{"", "UI_FOOTER_ABTEST_HINT_TEXT", &cfg.UI.FooterABTestHintText, ""},
+		{"", "I18N_EN_SITE_NAME", &cfg.I18n.EN.SiteName, ""},
+		{"", "I18N_EN_BREADCRUMB_HOME_TEXT", &cfg.I18n.EN.BreadcrumbHomeText, ""},
+		{"", "I18N_ZH_HANS_SITE_NAME", &cfg.I18n.ZhHans.SiteName, ""},
+		{"", "I18N_ZH_HANS_BREADCRUMB_HOME_TEXT", &cfg.I18n.ZhHans.BreadcrumbHomeText, ""},
+		{"", "I18N_ZH_HANT_SITE_NAME", &cfg.I18n.ZhHant.SiteName, ""},
+		{"", "I18N_ZH_HANT_BREADCRUMB_HOME_TEXT", &cfg.I18n.ZhHant.BreadcrumbHomeText, ""},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -176,6 +198,15 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			return Config{}, errors.New("DRIVEBROWSER_STRICT_CSP must be a boolean")
 		}
 		cfg.Server.StrictCSP = parsed
+	}
+	if set["download-domain"] {
+		cfg.Server.DownloadDomains = cli.Server.DownloadDomains
+	} else if value, ok := env("DRIVEBROWSER_DOWNLOAD_DOMAINS"); ok {
+		domains, valid := parseCommaList(value)
+		if !valid {
+			return Config{}, errors.New("DRIVEBROWSER_DOWNLOAD_DOMAINS must be a comma-separated list of nonempty domains")
+		}
+		cfg.Server.DownloadDomains = domains
 	}
 	for _, field := range []struct {
 		name string
@@ -221,12 +252,103 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	}
 	cfg.UI.FooterABTestHintText = strings.TrimSpace(cfg.UI.FooterABTestHintText)
 	cfg.UI.FilelistSizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.FilelistSizeMaxUnit))
+	for _, locale := range []*I18nLocaleConfig{&cfg.I18n.EN, &cfg.I18n.ZhHans, &cfg.I18n.ZhHant} {
+		locale.SiteName = strings.TrimSpace(locale.SiteName)
+		locale.BreadcrumbHomeText = strings.TrimSpace(locale.BreadcrumbHomeText)
+	}
 	decodedSeparator, err := decodeUnicodeEscapes(cfg.UI.TitleSeparator)
 	if err != nil {
 		return Config{}, err
 	}
 	cfg.UI.TitleSeparator = decodedSeparator
+	normalizedDomains, err := normalizeDownloadDomains(cfg.Server.DownloadDomains)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Server.DownloadDomains = normalizedDomains
 	return cfg, cfg.validate()
+}
+
+func parseCommaList(value string) ([]string, bool) {
+	if strings.TrimSpace(value) == "" {
+		return nil, true
+	}
+	parts := strings.Split(value, ",")
+	items := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			return nil, false
+		}
+		items = append(items, trimmed)
+	}
+	return items, true
+}
+
+// ParseDownloadDomain validates and normalizes a download domain entry.
+// Accepted formats are host[:port] or http(s)://host[:port].
+func ParseDownloadDomain(raw string) (string, bool) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", false
+	}
+	scheme := ""
+	host := value
+	if s, rest, hasScheme := strings.Cut(value, "://"); hasScheme {
+		s = strings.ToLower(s)
+		if s != "http" && s != "https" {
+			return "", false
+		}
+		scheme = s
+		host = rest
+	}
+	if !validHost(host) {
+		return "", false
+	}
+	host = strings.ToLower(host)
+	if scheme != "" {
+		return scheme + "://" + host, true
+	}
+	return host, true
+}
+
+func validHost(host string) bool {
+	if host == "" || strings.ContainsAny(host, " \t\r\n@/?#\\<>") {
+		return false
+	}
+	parsed, err := url.Parse("http://" + host)
+	if err != nil || parsed.Hostname() == "" || strings.HasSuffix(host, ":") || parsed.Host != host {
+		return false
+	}
+	if strings.HasPrefix(host, "[") {
+		address, err := netip.ParseAddr(parsed.Hostname())
+		if err != nil || !address.Is6() {
+			return false
+		}
+	} else if strings.ContainsAny(parsed.Hostname(), ":[]") {
+		return false
+	}
+	return true
+}
+
+func normalizeDownloadDomains(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for i, item := range raw {
+		normalized, ok := ParseDownloadDomain(item)
+		if !ok {
+			return nil, fmt.Errorf("Invalid download domain in server.download_domains at position %d", i+1)
+		}
+		if _, exists := seen[normalized]; exists {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	return out, nil
 }
 
 func decodeUnicodeEscapes(value string) (string, error) {

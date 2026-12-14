@@ -31,12 +31,14 @@ var assets embed.FS
 var pages = template.Must(template.New("pages").ParseFS(assets, "assets/*.html"))
 
 var (
-	stylesheet = readAsset("style.css")
-	searchJS   = readAsset("search.js")
-	sortJS     = readAsset("sort.js")
-	checksumJS = readAsset("checksum.js")
-	faviconSVG = readAsset("favicon.svg")
-	schema     = readAsset("fs-content.schema.json")
+	stylesheet       = readAsset("style.css")
+	langJS           = readAsset("lang.js")
+	searchJS         = readAsset("search.js")
+	sortJS           = readAsset("sort.js")
+	checksumJS       = readAsset("checksum.js")
+	downloadDomainJS = readAsset("download-domain.js")
+	faviconSVG       = readAsset("favicon.svg")
+	schema           = readAsset("fs-content.schema.json")
 )
 
 func readAsset(name string) []byte {
@@ -85,7 +87,7 @@ func DefaultUI() UI {
 		HomeTitleMode:      "default",
 		TitleSeparator:     "·",
 		BreadcrumbRootMode: "custom",
-		BreadcrumbRootText: "Home",
+		BreadcrumbRootText: "首页",
 		FixedRowHeight:     true,
 	}
 }
@@ -98,8 +100,10 @@ type Handler struct {
 	officeExport bool
 	footer       Footer
 	ui           UI
-	publicDir    string
-	strictCSP    bool
+	publicDir       string
+	strictCSP       bool
+	downloadDomains []string
+	i18n            I18nOverrides
 }
 
 func New(drive Drive, siteName string, mask, disallow []string, officeExport bool, footer Footer) *Handler {
@@ -145,6 +149,34 @@ func (h *Handler) WithStrictCSP(strict bool) *Handler {
 	return h
 }
 
+func (h *Handler) WithDownloadDomains(domains []string) *Handler {
+	h.downloadDomains = normalizeConfiguredDomains(domains)
+	return h
+}
+
+func (h *Handler) WithI18n(overrides I18nOverrides) *Handler {
+	h.i18n = overrides
+	return h
+}
+
+func (h *Handler) siteNameFor(lang string) string {
+	if override := strings.TrimSpace(h.i18n.forLang(lang).SiteName); override != "" {
+		return override
+	}
+	return h.siteName
+}
+
+func (h *Handler) breadcrumbHomeFor(lang string, msg messages) string {
+	if override := strings.TrimSpace(h.i18n.forLang(lang).BreadcrumbHomeText); override != "" {
+		return override
+	}
+	fallback := strings.TrimSpace(h.ui.BreadcrumbRootText)
+	if fallback == "" || fallback == "首页" {
+		return msg.BreadcrumbHome
+	}
+	return fallback
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	csp := strictCSP
@@ -154,7 +186,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", csp)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		h.writeError(w, r, http.StatusMethodNotAllowed, "This service only supports GET and HEAD requests.")
+		h.writeError(w, r, http.StatusMethodNotAllowed, func(m messages) string { return m.Errors.MethodNotAllowed })
 		return
 	}
 
@@ -169,6 +201,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/assets/style.css":
 		writeBytes(w, r, http.StatusOK, "text/css; charset=utf-8", stylesheet)
 		return
+	case "/assets/lang.js":
+		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", langJS)
+		return
 	case "/assets/search.js":
 		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", searchJS)
 		return
@@ -178,6 +213,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/assets/checksum.js":
 		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", checksumJS)
 		return
+	case "/assets/download-domain.js":
+		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", downloadDomainJS)
+		return
 	case "/assets/favicon.svg":
 		writeBytes(w, r, http.StatusOK, "image/svg+xml; charset=utf-8", faviconSVG)
 		return
@@ -186,29 +224,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h.servePublicFile(w, r, path) {
 			return
 		}
-		h.writeError(w, r, http.StatusNotFound, "The requested item could not be found.")
+		h.writeError(w, r, http.StatusNotFound, func(m messages) string { return m.Errors.NotFound })
 		return
 	}
 	names, err := parseNames(path)
 	if err != nil {
-		h.writeError(w, r, http.StatusNotFound, "The requested item could not be found.")
+		h.writeError(w, r, http.StatusNotFound, func(m messages) string { return m.Errors.NotFound })
 		return
 	}
 	item, kind, err := h.resolve(r.Context(), names)
 	if err != nil {
 		switch {
 		case errors.Is(err, errNotFound):
-			h.writeError(w, r, http.StatusNotFound, "The requested item could not be found.")
+			h.writeError(w, r, http.StatusNotFound, func(m messages) string { return m.Errors.NotFound })
 		case errors.Is(err, errConflict):
-			h.writeError(w, r, http.StatusConflict, errConflict.Error()+".")
+			h.writeError(w, r, http.StatusConflict, func(m messages) string { return m.Errors.Conflict })
 		default:
-			h.writeError(w, r, http.StatusBadGateway, "Google Drive could not resolve this path.")
+			h.writeError(w, r, http.StatusBadGateway, func(m messages) string { return m.Errors.ResolveFailed })
 		}
 		return
 	}
 	folder := kind.kind == "folder"
 	if folder {
-		w.Header().Set("Vary", "Accept, Forwarded, X-Forwarded-Proto")
+		w.Header().Set("Vary", "Accept")
 	}
 	if folder != strings.HasSuffix(path, "/") {
 		redirect(w, r, browseURL(names, folder))
@@ -241,15 +279,19 @@ type breadcrumb struct {
 }
 
 type directoryPage struct {
-	SiteName       string
-	Title          string
-	PageTitle      string
-	Breadcrumbs    []breadcrumb
-	Entries        []entry
-	Checksums      []checksumBlock
-	Footer         Footer
-	FixedRowHeight bool
-	ui             UI
+	Lang            string
+	Languages       []languageOption
+	T               messages
+	SiteName        string
+	Title           string
+	PageTitle       string
+	Breadcrumbs     []breadcrumb
+	Entries         []entry
+	Checksums       []checksumBlock
+	DownloadDomains []downloadDomainOption
+	Footer          Footer
+	FixedRowHeight  bool
+	ui              UI
 }
 
 func formatPageTitle(title, siteName, separator string) string {
@@ -267,17 +309,17 @@ func (p directoryPage) FormatSize(size *int64) string {
 func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gdrive.Item, names []string) {
 	contentType := negotiate(r.Header.Values("Accept"))
 	if contentType == "" {
-		h.writeError(w, r, http.StatusNotAcceptable, "This directory is available as HTML or Drivebrowser JSON.")
+		h.writeError(w, r, http.StatusNotAcceptable, func(m messages) string { return m.Errors.NotAcceptable })
 		return
 	}
 	origin := requestOrigin(r)
 	if origin == "" {
-		h.writeError(w, r, http.StatusBadRequest, "The request host is invalid.")
+		h.writeError(w, r, http.StatusBadRequest, func(m messages) string { return m.Errors.InvalidHost })
 		return
 	}
 	entries, err := h.entries(r.Context(), item.ID, names, origin)
 	if err != nil {
-		h.writeError(w, r, http.StatusBadGateway, "Google Drive could not list this directory.")
+		h.writeError(w, r, http.StatusBadGateway, func(m messages) string { return m.Errors.ListFailed })
 		return
 	}
 	if contentType == listingType {
@@ -290,17 +332,19 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 		return
 	}
 
+	lang := negotiateLanguage(r)
+	msg := catalogs[lang]
+	siteName := h.siteNameFor(lang)
+	w.Header().Set("Vary", "Accept, Accept-Language, Cookie")
+
 	rootName := h.drive.Root().Name
 	if rootName == "" {
 		rootName = "Drive"
 	}
-	rootCrumb := strings.TrimSpace(h.ui.BreadcrumbRootText)
-	if rootCrumb == "" {
-		rootCrumb = "Home"
-	}
+	rootCrumb := h.breadcrumbHomeFor(lang, msg)
 	switch h.ui.BreadcrumbRootMode {
 	case "site":
-		rootCrumb = h.siteName
+		rootCrumb = siteName
 	case "root":
 		rootCrumb = rootName
 	}
@@ -313,27 +357,36 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	if len(names) == 0 {
 		switch h.ui.HomeTitleMode {
 		case "site_name":
-			heading = h.siteName
-			pageTitle = h.siteName
+			heading = siteName
+			pageTitle = siteName
 		case "root":
 			heading = rootName
 			pageTitle = rootName
 		default:
 			heading = rootName
-			pageTitle = formatPageTitle(rootName, h.siteName, h.ui.TitleSeparator)
+			pageTitle = formatPageTitle(rootName, siteName, h.ui.TitleSeparator)
 		}
 	} else {
 		heading = names[len(names)-1]
-		pageTitle = formatPageTitle(heading, h.siteName, h.ui.TitleSeparator)
+		pageTitle = formatPageTitle(heading, siteName, h.ui.TitleSeparator)
+	}
+
+	downloadDomains, downloadPrefix := resolveDownloadDomains(h.downloadDomains, r, origin)
+	if downloadPrefix != "" {
+		for i := range entries {
+			if entries[i].Type != "folder" {
+				entries[i].DownloadHref = downloadPrefix + entries[i].Href
+			}
+		}
 	}
 
 	sortDefault(entries)
 	checksums := h.loadChecksums(r.Context(), entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, checksums, h.footer, h.ui.FixedRowHeight, h.ui}
+	page := directoryPage{lang, languageOptions(lang), msg, siteName, heading, pageTitle, breadcrumbs, entries, checksums, downloadDomains, h.footer, h.ui.FixedRowHeight, h.ui}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
-		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")
+		h.writeError(w, r, http.StatusInternalServerError, func(m messages) string { return m.Errors.RenderFailed })
 		return
 	}
 	writeBytes(w, r, http.StatusOK, htmlType, body.Bytes())
@@ -390,14 +443,14 @@ func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, item gdr
 		var apiErr *googleapi.Error
 		if kind.format == "" && errors.As(err, &apiErr) && apiErr.Code == http.StatusRequestedRangeNotSatisfiable {
 			copyHeaders(w.Header(), apiErr.Header, "Accept-Ranges", "Content-Range")
-			h.writeError(w, r, http.StatusRequestedRangeNotSatisfiable, "The requested byte range is outside this file.")
+			h.writeError(w, r, http.StatusRequestedRangeNotSatisfiable, func(m messages) string { return m.Errors.RangeNotSatisfiable })
 			return
 		}
-		message := "Google Drive could not download this file."
 		if kind.format != "" {
-			message = "Google Drive could not export this document."
+			h.writeError(w, r, http.StatusBadGateway, func(m messages) string { return m.Errors.ExportFailed })
+			return
 		}
-		h.writeError(w, r, http.StatusBadGateway, message)
+		h.writeError(w, r, http.StatusBadGateway, func(m messages) string { return m.Errors.DownloadFailed })
 		return
 	}
 	defer response.Body.Close()
@@ -437,17 +490,29 @@ func copyHeaders(dst, src http.Header, names ...string) {
 	}
 }
 
-func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, status int, message string) {
+func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, status int, msgFn func(messages) string) {
+	lang := negotiateLanguage(r)
+	msg := catalogs[lang]
+	siteName := h.siteNameFor(lang)
+	if w.Header().Get("Vary") == "Accept" {
+		w.Header().Set("Vary", "Accept, Accept-Language, Cookie")
+	} else {
+		w.Header().Set("Vary", "Accept-Language, Cookie")
+	}
 	var body bytes.Buffer
-	title := http.StatusText(status)
+	title := msg.statusText(status)
+	message := msgFn(msg)
 	page := struct {
+		Lang      string
+		Languages []languageOption
+		T         messages
 		SiteName  string
 		Status    int
 		Title     string
 		PageTitle string
 		Message   string
 		Footer    Footer
-	}{h.siteName, status, title, formatPageTitle(title, h.siteName, h.ui.TitleSeparator), message, h.footer}
+	}{lang, languageOptions(lang), msg, siteName, status, title, formatPageTitle(title, siteName, h.ui.TitleSeparator), message, h.footer}
 	if err := pages.ExecuteTemplate(&body, "error.html", page); err != nil {
 		http.Error(w, message, status)
 		return

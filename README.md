@@ -54,11 +54,13 @@ site_name = "drivebrowser"
 | `listen` | `DRIVEBROWSER_LISTEN` | `--listen` | `127.0.0.1:6742` | HTTP 监听地址 |
 | `public_directory` | `DRIVEBROWSER_PUBLIC_DIRECTORY` | `--public-directory` | 空 | 公共静态文件目录（运行时读取，支持托管任意公共文件并覆盖内置 `robots.txt`、`favicon.svg`；不存在时回退至内置默认值） |
 | `strict_csp` | `DRIVEBROWSER_STRICT_CSP` | `--strict-csp` | `true` | 是否启用严格的 `Content-Security-Policy`（设为 `false` 可放宽限制以允许页脚中的自定义内联/外链脚本执行） |
+| `download_domains` | `DRIVEBROWSER_DOWNLOAD_DOMAINS` | `--download-domain` | 空 | 允许在目录页下拉框中选择的文件下载域名白名单（每项支持 `host[:port]` 或 `http(s)://host[:port]`，省略协议时跟随当前页面协议） |
 
 注：
 - 内置路由（`/_/`、`/assets/`、`/schema/`、`/healthz`、`/readyz`）优先级高于 `public_directory` 中的公共静态文件，无法被外部文件覆盖。
 - 在 TOML 中填写 `public_directory` 相对路径时，相对于配置文件所在目录解析。
 - 命令行关闭 `strict_csp` 需使用 `--strict-csp=false`。
+- `--download-domain` 可重复传入多个参数，传入空值可清空；`DRIVEBROWSER_DOWNLOAD_DOMAINS` 使用逗号分隔（例如 `dl1.example.com,https://dl2.example.com`）。切换下载域名仅改写文件下载链接并保存在 Cookie 中，不影响目录浏览域名。
 
 #### `[google]`
 
@@ -95,7 +97,7 @@ site_name = "drivebrowser"
 | `title_separator` | `DRIVEBROWSER_UI_TITLE_SEPARATOR` | `·` | 页面 `<title>` 中目录标题与网站名称之间的分隔符（前后空格由程序自动补全，不支持设置为无空格；支持 `\uXXXX` 写法如 `\u00b7`） |
 | `title_home_mode` | `DRIVEBROWSER_UI_TITLE_HOME_MODE` | `default` | 根目录页面（`/_/`）的 `<title>` 与 `<h1>` 显示模式：`default`（`<title>` 显示「根目录名 + 分隔符 + 网站名」，`<h1>` 显示根目录名）、`site_name`（均为网站名）或 `root`（均为根目录名） |
 | `breadcrumb_home_mode` | `DRIVEBROWSER_UI_BREADCRUMB_HOME_MODE` | `custom` | 面包屑根节点展示模式：`custom`（使用自定义文案）、`site`（网站名称）或 `root`（根目录名） |
-| `breadcrumb_home_text` | `DRIVEBROWSER_UI_BREADCRUMB_HOME_TEXT` | `Home` | `breadcrumb_home_mode` 为 `custom` 时面包屑根节点的显示文案 |
+| `breadcrumb_home_text` | `DRIVEBROWSER_UI_BREADCRUMB_HOME_TEXT` | `首页` | `breadcrumb_home_mode` 为 `custom` 时面包屑根节点的默认显示文案（作为多语言回退值；未自定义时随当前语言自动翻译） |
 | `filelist_height_fixed` | `DRIVEBROWSER_UI_FILELIST_HEIGHT_FIXED` | `true` | 是否固定目录列表行高并对过长文件名显示单行省略号 |
 | `filelist_size_unit_si` | `DRIVEBROWSER_UI_FILELIST_SIZE_UNIT_SI` | `true` | 是否使用 SI 十进制文件大小单位（`true` 为 1000 进制 `KB`/`MB` 等；`false` 为 1024 进制 `KiB`/`MiB` 等） |
 | `filelist_size_max_unit` | `DRIVEBROWSER_UI_FILELIST_SIZE_MAX_UNIT` | `T` | 文件大小最大进位单位：`G`、`T` 或 `P` |
@@ -107,6 +109,19 @@ site_name = "drivebrowser"
 
 注：
 - 在 TOML 中填写 `footer_custom_html_file` 相对路径时，相对于配置文件所在目录解析。
+
+#### `[i18n.<lang>]`
+
+页面支持简体中文（`zh-Hans`，默认回退语言）、繁體中文（`zh-Hant`）与英文（`en`），默认按 `Accept-Language` 自动识别，并可通过顶部导航栏切换（保存在 Cookie 中）。`[ui]` 下的 `site_name` 与 `breadcrumb_home_text` 作为回退配置，可在 `[i18n.<lang>]` 下按语言覆盖（不提供命令行参数）：
+
+| TOML 节与字段 | 环境变量 | 说明 |
+| --- | --- | --- |
+| `[i18n.en] site_name` | `DRIVEBROWSER_I18N_EN_SITE_NAME` | 英文界面下的网站名称 |
+| `[i18n.en] breadcrumb_home_text` | `DRIVEBROWSER_I18N_EN_BREADCRUMB_HOME_TEXT` | 英文界面下的面包屑根节点文案 |
+| `[i18n.zh-Hans] site_name` | `DRIVEBROWSER_I18N_ZH_HANS_SITE_NAME` | 简体中文界面下的网站名称 |
+| `[i18n.zh-Hans] breadcrumb_home_text` | `DRIVEBROWSER_I18N_ZH_HANS_BREADCRUMB_HOME_TEXT` | 简体中文界面下的面包屑根节点文案 |
+| `[i18n.zh-Hant] site_name` | `DRIVEBROWSER_I18N_ZH_HANT_SITE_NAME` | 繁體中文界面下的网站名称 |
+| `[i18n.zh-Hant] breadcrumb_home_text` | `DRIVEBROWSER_I18N_ZH_HANT_BREADCRUMB_HOME_TEXT` | 繁體中文界面下的面包屑根节点文案 |
 
 ## 运行方式
 ### 直接运行

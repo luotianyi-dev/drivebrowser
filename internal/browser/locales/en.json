@@ -1,0 +1,41 @@
+{
+  "language_label": "Language",
+  "breadcrumb_label": "Breadcrumb",
+  "breadcrumb_home": "Home",
+  "search_placeholder": "Search this folder",
+  "download_server_label": "Download server",
+  "folder_contents_label": "Folder contents",
+  "column_name": "Name",
+  "column_size": "Size",
+  "folder_prefix": "Folder:",
+  "no_search_results": "No names match your search.",
+  "empty_folder": "This folder is empty.",
+  "checksums_label": "Checksums",
+  "copy": "Copy",
+  "copied": "Copied",
+  "copy_failed": "Copy failed",
+  "back_to_root": "Back to root",
+  "http_status": {
+    "400": "Bad Request",
+    "404": "Not Found",
+    "405": "Method Not Allowed",
+    "406": "Not Acceptable",
+    "409": "Conflict",
+    "416": "Range Not Satisfiable",
+    "500": "Internal Server Error",
+    "502": "Bad Gateway"
+  },
+  "errors": {
+    "method_not_allowed": "This service only supports GET and HEAD requests.",
+    "not_found": "The requested item could not be found.",
+    "conflict": "Multiple Google Drive items have the same name at this path.",
+    "resolve_failed": "Google Drive could not resolve this path.",
+    "not_acceptable": "This directory is available as HTML or Drivebrowser JSON.",
+    "invalid_host": "The request host is invalid.",
+    "list_failed": "Google Drive could not list this directory.",
+    "render_failed": "The directory page could not be rendered.",
+    "range_not_satisfiable": "The requested byte range is outside this file.",
+    "download_failed": "Google Drive could not download this file.",
+    "export_failed": "Google Drive could not export this document."
+  }
+}
