@@ -19,11 +19,23 @@ import (
 const (
 	ExportOffice   = "office"
 	ExportDisabled = "disabled"
+
+	SizeUnitIEC  = "iec"
+	SizeUnitSI   = "si"
+	SizeMaxUnitG = "G"
+	SizeMaxUnitT = "T"
+	SizeMaxUnitP = "P"
 )
 
 type FooterConfig struct {
 	ShowDebug bool   `toml:"show_debug"`
 	ABVersion string `toml:"-"`
+}
+
+type UIConfig struct {
+	SizeUnit      string `toml:"size_unit"`
+	SizeMaxUnit   string `toml:"size_max_unit"`
+	SizePrecision int    `toml:"size_precision"`
 }
 
 type Config struct {
@@ -37,6 +49,7 @@ type Config struct {
 	GoogleExport         string       `toml:"google_export"`
 	SiteName             string       `toml:"site_name"`
 	Footer               FooterConfig `toml:"footer"`
+	UI                   UIConfig     `toml:"ui"`
 }
 
 func Load(args []string, help io.Writer) (Config, error) {
@@ -71,7 +84,16 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	set := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
-	cfg := Config{Listen: "127.0.0.1:8080", GoogleExport: ExportOffice, SiteName: "drivebrowser"}
+	cfg := Config{
+		Listen:       "127.0.0.1:8080",
+		GoogleExport: ExportOffice,
+		SiteName:     "drivebrowser",
+		UI: UIConfig{
+			SizeUnit:      SizeUnitIEC,
+			SizeMaxUnit:   SizeMaxUnitT,
+			SizePrecision: 2,
+		},
+	}
 	path, explicit := env("DRIVEBROWSER_CONFIG")
 	if set["config"] {
 		path, explicit = configPath, true
@@ -96,6 +118,8 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		{"listen", "LISTEN", &cfg.Listen, cli.Listen},
 		{"google-export", "GOOGLE_EXPORT", &cfg.GoogleExport, cli.GoogleExport},
 		{"", "SITE_NAME", &cfg.SiteName, ""},
+		{"", "UI_SIZE_UNIT", &cfg.UI.SizeUnit, ""},
+		{"", "UI_SIZE_MAX_UNIT", &cfg.UI.SizeMaxUnit, ""},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -132,6 +156,14 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 	if value, ok := env("DRIVEBROWSER_AB_VERSION"); ok {
 		cfg.Footer.ABVersion = strings.TrimSpace(value)
 	}
+	if value, ok := env("DRIVEBROWSER_UI_SIZE_PRECISION"); ok {
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			return Config{}, errors.New("DRIVEBROWSER_UI_SIZE_PRECISION must be an integer")
+		}
+		cfg.UI.SizePrecision = parsed
+	}
+	cfg.UI.SizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.SizeMaxUnit))
 	return cfg, cfg.validate()
 }
 
@@ -198,6 +230,12 @@ func (cfg Config) validate() error {
 		return errors.New("google_export must be office or disabled")
 	case strings.TrimSpace(cfg.SiteName) == "":
 		return errors.New("site_name must be nonempty")
+	case cfg.UI.SizeUnit != SizeUnitIEC && cfg.UI.SizeUnit != SizeUnitSI:
+		return errors.New("ui.size_unit must be iec or si")
+	case cfg.UI.SizeMaxUnit != SizeMaxUnitG && cfg.UI.SizeMaxUnit != SizeMaxUnitT && cfg.UI.SizeMaxUnit != SizeMaxUnitP:
+		return errors.New("ui.size_max_unit must be G, T, or P")
+	case cfg.UI.SizePrecision < 0 || cfg.UI.SizePrecision > 2:
+		return errors.New("ui.size_precision must be 0, 1, or 2")
 	}
 	for _, ruleList := range []struct {
 		name  string

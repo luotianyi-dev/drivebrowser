@@ -58,7 +58,11 @@ func run(ctx context.Context, args []string) error {
 		ABVersion:  cfg.Footer.ABVersion,
 	}
 	server := &http.Server{
-		Handler:           browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer),
+		Handler: browser.New(drive, cfg.SiteName, cfg.Mask, cfg.Disallow, cfg.GoogleExport == config.ExportOffice, footer).WithUI(browser.UI{
+			SizeUnit:      cfg.UI.SizeUnit,
+			SizeMaxUnit:   cfg.UI.SizeMaxUnit,
+			SizePrecision: cfg.UI.SizePrecision,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

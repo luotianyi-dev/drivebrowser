@@ -642,6 +642,90 @@ func TestStylesheetThemeTokens(t *testing.T) {
 	}
 }
 
+func TestFormatSize(t *testing.T) {
+	const (
+		kib = int64(1024)
+		gib = int64(1024 * 1024 * 1024)
+		tib = 1024 * gib
+		pib = 1024 * tib
+		gb  = int64(1000 * 1000 * 1000)
+		tb  = 1000 * gb
+	)
+	for _, tc := range []struct {
+		name       string
+		size       *int64
+		unitSystem string
+		maxUnit    string
+		precision  int
+		want       string
+	}{
+		{"nil", nil, "iec", "P", 1, "—"},
+		{"zero", new(int64(0)), "iec", "P", 1, "0 B"},
+		{"999_iec", new(int64(999)), "iec", "P", 1, "999 B"},
+		{"999_si", new(int64(999)), "si", "P", 1, "999 B"},
+		{"1000_iec", new(int64(1000)), "iec", "P", 1, "1000 B"},
+		{"1000_si", new(int64(1000)), "si", "P", 1, "1.0 KB"},
+		{"1023_iec", new(int64(1023)), "iec", "P", 1, "1023 B"},
+		{"1024_iec", new(kib), "iec", "P", 1, "1.0 KiB"},
+		{"1024_si", new(kib), "si", "P", 2, "1.02 KB"},
+		{"precision_0", new(int64(1536)), "iec", "P", 0, "2 KiB"},
+		{"precision_1", new(int64(1536)), "iec", "P", 1, "1.5 KiB"},
+		{"precision_2", new(int64(1536)), "iec", "P", 2, "1.50 KiB"},
+		{"2tib_max_G", new(2 * tib), "iec", "G", 1, "2048.0 GiB"},
+		{"2tib_max_T", new(2 * tib), "iec", "T", 1, "2.0 TiB"},
+		{"2tb_max_G_si", new(2 * tb), "si", "G", 1, "2000.0 GB"},
+		{"5pib_max_P", new(5 * pib), "iec", "P", 1, "5.0 PiB"},
+		{"2048pib_max_P", new(2048 * pib), "iec", "P", 0, "2048 PiB"},
+	} {
+		if got := formatSize(tc.size, tc.unitSystem, tc.maxUnit, tc.precision); got != tc.want {
+			t.Errorf("%s: formatSize() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestUISizeFormattingInHTML(t *testing.T) {
+	f1 := object("f1", "sample.bin", "text/plain")
+	f1.Size = new(int64(1500))
+	f2 := object("f2", "huge.bin", "text/plain")
+	f2.Size = new(int64(2 * 1024 * 1024 * 1024 * 1024))
+	f3 := object("f3", "massive.bin", "text/plain")
+	f3.Size = new(int64(2 * 1024 * 1024 * 1024 * 1024 * 1024))
+	d := &fakeDrive{children: map[string][]gdrive.Item{"root": {f1, f2, f3}}}
+
+	defaultHandler := New(d, "Drivebrowser", nil, nil, true, Footer{})
+	iecHandler := New(d, "Drivebrowser", nil, nil, true, Footer{}).WithUI(UI{
+		SizeUnit:      "iec",
+		SizeMaxUnit:   "G",
+		SizePrecision: 2,
+	})
+	siHandler := New(d, "Drivebrowser", nil, nil, true, Footer{}).WithUI(UI{
+		SizeUnit:      "si",
+		SizeMaxUnit:   "P",
+		SizePrecision: 0,
+	})
+
+	defaultBody := request(defaultHandler, "/_/", "").Body.String()
+	for _, want := range []string{"<td>1.46 KiB</td>", "<td>2.00 TiB</td>", "<td>2048.00 TiB</td>"} {
+		if !strings.Contains(defaultBody, want) {
+			t.Errorf("Default HTML missing %q:\n%s", want, defaultBody)
+		}
+	}
+
+	iecBody := request(iecHandler, "/_/", "").Body.String()
+	for _, want := range []string{"<td>1.46 KiB</td>", "<td>2048.00 GiB</td>"} {
+		if !strings.Contains(iecBody, want) {
+			t.Errorf("IEC HTML missing %q:\n%s", want, iecBody)
+		}
+	}
+
+	siBody := request(siHandler, "/_/", "").Body.String()
+	for _, want := range []string{"<td>2 KB</td>", "<td>2 TB</td>"} {
+		if !strings.Contains(siBody, want) {
+			t.Errorf("SI HTML missing %q:\n%s", want, siBody)
+		}
+	}
+}
+
 type streamBody struct {
 	remaining   int
 	largestRead int

@@ -80,13 +80,15 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 	env := map[string]string{"DRIVEBROWSER_ROOT_FOLDER_ID": "root", "DRIVEBROWSER_SERVICE_ACCOUNT_FILE": "creds.json"}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	cfg, err := load(nil, io.Discard, lookup)
-	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" || cfg.Footer.ShowDebug || cfg.Footer.ABVersion != "" {
-		t.Fatalf("Defaults failed: %v, %v", cfg, err)
+	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" || cfg.Footer.ShowDebug || cfg.Footer.ABVersion != "" ||
+		cfg.UI.SizeUnit != SizeUnitIEC || cfg.UI.SizeMaxUnit != SizeMaxUnitT || cfg.UI.SizePrecision != 2 {
+		t.Fatalf("Defaults failed: %+v, %v", cfg, err)
 	}
 	for _, args := range [][]string{
 		{"--config=missing.toml"}, {"--config="}, {"--root-folder-id="}, {"--service-account-file="},
 		{"--mask=["}, {"--google-export=pdf"}, {"--listen="}, {"--service-account-base64=TEST_SENTINEL"}, {"--site-name=Library"},
 		{"--show-debug=true"}, {"--footer-show-debug=true"}, {"--ab-version=canary"},
+		{"--size-unit=si"}, {"--ui-size-unit=si"}, {"--size-max-unit=G"}, {"--size-precision=2"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -126,5 +128,65 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 	}
 	if _, err := load(nil, io.Discard, lookup); err == nil {
 		t.Error("Expected ab_version in TOML [footer] to be rejected")
+	}
+}
+
+func TestUISizeConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ui.toml")
+	data := `service_account_base64 = "e30="
+root_folder_id = "root"
+
+[ui]
+size_unit = "si"
+size_max_unit = " t "
+size_precision = 0
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UI.SizeUnit != SizeUnitSI || cfg.UI.SizeMaxUnit != SizeMaxUnitT || cfg.UI.SizePrecision != 0 {
+		t.Fatalf("Unexpected TOML [ui] config: %+v", cfg.UI)
+	}
+
+	env["DRIVEBROWSER_UI_SIZE_UNIT"] = "iec"
+	env["DRIVEBROWSER_UI_SIZE_MAX_UNIT"] = " g "
+	env["DRIVEBROWSER_UI_SIZE_PRECISION"] = "2"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UI.SizeUnit != SizeUnitIEC || cfg.UI.SizeMaxUnit != SizeMaxUnitG || cfg.UI.SizePrecision != 2 {
+		t.Fatalf("Unexpected env-overridden [ui] config: %+v", cfg.UI)
+	}
+
+	for _, tc := range []struct {
+		key, val string
+	}{
+		{"DRIVEBROWSER_UI_SIZE_UNIT", "binary"},
+		{"DRIVEBROWSER_UI_SIZE_UNIT", ""},
+		{"DRIVEBROWSER_UI_SIZE_MAX_UNIT", "M"},
+		{"DRIVEBROWSER_UI_SIZE_MAX_UNIT", "E"},
+		{"DRIVEBROWSER_UI_SIZE_MAX_UNIT", ""},
+		{"DRIVEBROWSER_UI_SIZE_PRECISION", "-1"},
+		{"DRIVEBROWSER_UI_SIZE_PRECISION", "3"},
+		{"DRIVEBROWSER_UI_SIZE_PRECISION", "1.5"},
+		{"DRIVEBROWSER_UI_SIZE_PRECISION", ""},
+	} {
+		resetEnv := map[string]string{
+			"DRIVEBROWSER_SERVICE_ACCOUNT_BASE64": "e30=",
+			"DRIVEBROWSER_ROOT_FOLDER_ID":         "root",
+			tc.key:                                tc.val,
+		}
+		if _, err := load(nil, io.Discard, func(k string) (string, bool) { v, ok := resetEnv[k]; return v, ok }); err == nil {
+			t.Errorf("Expected validation error for %s=%q", tc.key, tc.val)
+		}
 	}
 }

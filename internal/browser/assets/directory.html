@@ -50,7 +50,7 @@
                 <span data-name>{{.Name}}</span>
               </a>
             </td>
-            <td>{{size .Size}}</td>
+            <td>{{$.FormatSize .Size}}</td>
           </tr>
           {{end}}
         </tbody>

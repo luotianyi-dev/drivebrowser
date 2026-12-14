@@ -51,12 +51,16 @@ disallow = ["private/**"]
 | `disallow` | `DRIVEBROWSER_DISALLOW` | `--disallow` | 空 | 禁止访问的路径（glob格式） |
 | `footer.show_debug` | `DRIVEBROWSER_FOOTER_SHOW_DEBUG` | 无 | `false` | 是否在页脚展示 commit hash、构建时间与 Go 版本等调试信息 |
 | 无 | `DRIVEBROWSER_AB_VERSION` | 无 | 空 | 页脚展示的 A/B 测试版本标识，未设置时不渲染 |
+| `ui.size_unit` | `DRIVEBROWSER_UI_SIZE_UNIT` | 无 | `iec` | 文件大小单位制：`iec`（1024，`KiB`/`MiB` 等）或 `si`（1000，`KB`/`MB` 等） |
+| `ui.size_max_unit` | `DRIVEBROWSER_UI_SIZE_MAX_UNIT` | 无 | `T` | 文件大小最大进位单位：`G`、`T` 或 `P` |
+| `ui.size_precision` | `DRIVEBROWSER_UI_SIZE_PRECISION` | 无 | `2` | 文件大小保留的小数位数：`0`、`1` 或 `2` |
 
 注：
 1. `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。
 2. `--mask` 匹配的文件（夹）将不展示在目录列表中，但依然可通过 URL 下载。
 3. `--disallow` 匹配的文件（夹）既不展示在目录列表中，也会被禁止下载（返回 404）。
 4. `footer.show_debug` 归属 TOML 的 `[footer]` 子表，可通过环境变量 `DRIVEBROWSER_FOOTER_SHOW_DEBUG` 覆盖，不提供命令行参数。
+5. `ui.*` 配置归属 TOML 的 `[ui]` 子表，均可通过对应的 `DRIVEBROWSER_UI_*` 环境变量覆盖，不提供命令行参数。
 
 ## 运行方式
 ### 直接运行

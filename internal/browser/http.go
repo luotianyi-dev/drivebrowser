@@ -23,8 +23,7 @@ const schemaPath = "/schema/fs-content"
 //go:embed assets/*
 var assets embed.FS
 
-var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"size": displaySize}).
-	ParseFS(assets, "assets/*.html"))
+var pages = template.Must(template.New("pages").ParseFS(assets, "assets/*.html"))
 
 var (
 	stylesheet = readAsset("style.css")
@@ -55,6 +54,20 @@ func (f Footer) HasContent() bool {
 	return f.Version != "" || f.ABVersion != ""
 }
 
+type UI struct {
+	SizeUnit      string
+	SizeMaxUnit   string
+	SizePrecision int
+}
+
+func DefaultUI() UI {
+	return UI{
+		SizeUnit:      "iec",
+		SizeMaxUnit:   "T",
+		SizePrecision: 2,
+	}
+}
+
 type Handler struct {
 	drive        Drive
 	siteName     string
@@ -62,10 +75,28 @@ type Handler struct {
 	disallow     []string
 	officeExport bool
 	footer       Footer
+	ui           UI
 }
 
 func New(drive Drive, siteName string, mask, disallow []string, officeExport bool, footer Footer) *Handler {
-	return &Handler{drive: drive, siteName: siteName, mask: mask, disallow: disallow, officeExport: officeExport, footer: footer}
+	return &Handler{drive: drive, siteName: siteName, mask: mask, disallow: disallow, officeExport: officeExport, footer: footer, ui: DefaultUI()}
+}
+
+func (h *Handler) WithUI(ui UI) *Handler {
+	defaults := DefaultUI()
+	if strings.TrimSpace(ui.SizeUnit) == "" {
+		ui.SizeUnit = defaults.SizeUnit
+	}
+	if strings.TrimSpace(ui.SizeMaxUnit) == "" {
+		ui.SizeMaxUnit = defaults.SizeMaxUnit
+	} else {
+		ui.SizeMaxUnit = strings.ToUpper(strings.TrimSpace(ui.SizeMaxUnit))
+	}
+	if ui.SizePrecision < 0 || ui.SizePrecision > 2 {
+		ui.SizePrecision = defaults.SizePrecision
+	}
+	h.ui = ui
+	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +187,11 @@ type directoryPage struct {
 	Breadcrumbs []breadcrumb
 	Entries     []entry
 	Footer      Footer
+	ui          UI
+}
+
+func (p directoryPage) FormatSize(size *int64) string {
+	return formatSize(size, p.ui.SizeUnit, p.ui.SizeMaxUnit, p.ui.SizePrecision)
 }
 
 func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gdrive.Item, names []string) {
@@ -195,7 +231,7 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	breadcrumbs[len(breadcrumbs)-1].Current = true
 	sortDefault(entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, breadcrumbs[len(breadcrumbs)-1].Name, breadcrumbs, entries, h.footer}
+	page := directoryPage{h.siteName, breadcrumbs[len(breadcrumbs)-1].Name, breadcrumbs, entries, h.footer, h.ui}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
 		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")
@@ -204,18 +240,36 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	writeBytes(w, r, http.StatusOK, htmlType, body.Bytes())
 }
 
-func displaySize(size *int64) string {
+func formatSize(size *int64, unitSystem, maxUnit string, precision int) string {
 	if size == nil {
 		return "—"
 	}
-	if *size < 1024 {
+	base := int64(1024)
+	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB"}
+	if unitSystem == "si" {
+		base = 1000
+		units = []string{"KB", "MB", "GB", "TB", "PB"}
+	}
+	if *size < base {
 		return fmt.Sprintf("%d B", *size)
 	}
+	maxIdx := 3
+	switch strings.ToUpper(strings.TrimSpace(maxUnit)) {
+	case "G":
+		maxIdx = 2
+	case "T":
+		maxIdx = 3
+	case "P":
+		maxIdx = 4
+	}
+	if precision < 0 || precision > 2 {
+		precision = 2
+	}
 	amount := float64(*size)
-	for _, unit := range []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
-		amount /= 1024
-		if amount < 1024 || unit == "EiB" {
-			return fmt.Sprintf("%.1f %s", amount, unit)
+	for i := 0; i <= maxIdx; i++ {
+		amount /= float64(base)
+		if amount < float64(base) || i == maxIdx {
+			return fmt.Sprintf("%.*f %s", precision, amount, units[i])
 		}
 	}
 	return "—"
