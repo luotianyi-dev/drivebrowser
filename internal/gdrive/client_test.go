@@ -260,3 +260,67 @@ func TestDriveErrorsDoNotExposeCredentials(t *testing.T) {
 		t.Fatalf("Expected a redacted upstream error, got %v", err)
 	}
 }
+
+func TestClientGetSingleItemMetadata(t *testing.T) {
+	client := &Client{
+		service: &drive.Service{BasePath: "https://drive.example.test/"},
+		http: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/files/zero-file":
+				if r.URL.Query().Get("supportsAllDrives") != "true" || !strings.Contains(r.URL.Query().Get("fields"), "size") {
+					t.Fatalf("Unexpected query on Get: %v", r.URL.Query())
+				}
+				return testResponse(200, `{"id":"zero-file","name":"empty.bin","mimeType":"application/octet-stream","size":"0"}`), nil
+			case "/files/native-doc":
+				return testResponse(200, `{"id":"native-doc","name":"Doc","mimeType":"application/vnd.google-apps.document"}`), nil
+			default:
+				return testResponse(404, `{"error":{"code":404}}`), nil
+			}
+		})},
+	}
+
+	zeroItem, err := client.Get(t.Context(), "zero-file")
+	if err != nil || zeroItem.Size == nil || *zeroItem.Size != 0 {
+		t.Fatalf("Expected zero-byte size pointer, got %+v, %v", zeroItem, err)
+	}
+	docItem, err := client.Get(t.Context(), "native-doc")
+	if err != nil || docItem.Size != nil {
+		t.Fatalf("Expected nil size on native document, got %+v, %v", docItem, err)
+	}
+	_, err = client.Get(t.Context(), "missing")
+	var apiErr *googleapi.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != http.StatusNotFound {
+		t.Fatalf("Expected 404 googleapi.Error, got %v", err)
+	}
+}
+
+func TestRateLimitErrorDetectionRedactsPayload(t *testing.T) {
+	const sentinel = "SECRET_UPSTREAM_DIAGNOSTIC"
+	base := transportFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/files/rl-403":
+			return testResponse(http.StatusForbidden, `{"error":{"code":403,"message":"`+sentinel+`","errors":[{"reason":"userRateLimitExceeded"}]}}`), nil
+		case "/files/perm-403":
+			return testResponse(http.StatusForbidden, `{"error":{"code":403,"message":"`+sentinel+`","errors":[{"reason":"insufficientFilePermissions"}]}}`), nil
+		default:
+			return testResponse(http.StatusTooManyRequests, sentinel), nil
+		}
+	})
+	client := &Client{
+		service: &drive.Service{BasePath: "https://drive.example.test/"},
+		http:    &http.Client{Transport: driveTransport{base}},
+	}
+
+	_, errRL := client.Get(t.Context(), "rl-403")
+	if !IsRateLimitError(errRL) || strings.Contains(errRL.Error(), sentinel) {
+		t.Fatalf("Expected redacted rate-limit 403 error, got %v", errRL)
+	}
+	_, errPerm := client.Get(t.Context(), "perm-403")
+	if IsRateLimitError(errPerm) || strings.Contains(errPerm.Error(), sentinel) {
+		t.Fatalf("Expected non-rate-limit 403 error to remain redacted, got %v", errPerm)
+	}
+	_, err429 := client.Get(t.Context(), "rl-429")
+	if !IsRateLimitError(err429) || strings.Contains(err429.Error(), sentinel) {
+		t.Fatalf("Expected redacted 429 rate-limit error, got %v", err429)
+	}
+}

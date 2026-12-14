@@ -12,6 +12,8 @@ import (
 const (
 	htmlType    = "text/html; charset=utf-8"
 	listingType = "application/prs.drivebrowser-fs-content+json"
+	jsonMedia   = "application/json"
+	jsonType    = "application/json; charset=utf-8"
 )
 
 func requestOrigin(r *http.Request) string {
@@ -164,9 +166,43 @@ func (p preference) moreSpecific(other preference) bool {
 	return p.typeRank > other.typeRank || p.typeRank == other.typeRank && p.params > other.params
 }
 
+func primaryAccept(values []string) string {
+	bestRange := ""
+	bestQuality := 0
+	bestSpecificity := -1
+	for _, line := range values {
+		for raw := range headerParts(line, ',') {
+			mediaRange, _, quality := parseMediaRange(raw)
+			if mediaRange == "" || quality <= 0 {
+				continue
+			}
+			specificity := mediaSpecificity(mediaRange)
+			if quality > bestQuality || (quality == bestQuality && specificity > bestSpecificity) {
+				bestRange = mediaRange
+				bestQuality = quality
+				bestSpecificity = specificity
+			}
+		}
+	}
+	return bestRange
+}
+
+func mediaSpecificity(mediaRange string) int {
+	if mediaRange == "*/*" {
+		return 0
+	}
+	if strings.HasSuffix(mediaRange, "/*") {
+		return 1
+	}
+	return 2
+}
+
 func negotiate(values []string) string {
 	if len(values) == 0 {
 		return htmlType
+	}
+	if primaryAccept(values) == jsonMedia {
+		return ""
 	}
 	html := preference{typeRank: -1}
 	data := preference{typeRank: -1}

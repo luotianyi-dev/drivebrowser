@@ -141,6 +141,7 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 		{"--breadcrumb-home-mode=site"}, {"--breadcrumb-home-text=Root"},
 		{"--filelist-height-fixed=false"}, {"--filelist-size-unit-si=false"}, {"--filelist-size-max-unit=G"}, {"--filelist-size-precision=2"},
 		{"--footer-show-debug-info=true"}, {"--footer-custom-html=<p>x</p>"}, {"--footer-custom-html-file=f.html"}, {"--footer-abtest-hint-text=a"},
+		{"--cache-backend=none"}, {"--cache-ttl=5m"}, {"--cache-scan-interval=10m"}, {"--cache-scan-concurrency=2"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -444,5 +445,75 @@ breadcrumb_home_text = "所有檔案"
 		cfg.I18n.ZhHans.BreadcrumbHomeText != "环境变量首页" ||
 		cfg.I18n.ZhHant.SiteName != "環境變數站點" {
 		t.Fatalf("Unexpected env i18n overrides: %+v", cfg.I18n)
+	}
+}
+
+func TestCacheConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "drivebrowser.toml")
+	content := `
+[google]
+service_account_file = "sa.json"
+root_folder_id = "root"
+
+[cache]
+backend = "none"
+ttl = "15m"
+scan_interval = "0"
+scan_concurrency = 8
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ttl, err := cfg.Cache.TTLDuration()
+	if err != nil || ttl.String() != "15m0s" {
+		t.Fatalf("Unexpected TTLDuration: %v, %v", ttl, err)
+	}
+	interval, err := cfg.Cache.ScanIntervalDuration()
+	if err != nil || interval != 0 {
+		t.Fatalf("Unexpected ScanIntervalDuration: %v, %v", interval, err)
+	}
+	if cfg.Cache.Backend != CacheBackendNone || cfg.Cache.ScanConcurrency != 8 {
+		t.Fatalf("Unexpected TOML cache config: %+v", cfg.Cache)
+	}
+
+	env["DRIVEBROWSER_CACHE_BACKEND"] = " MEMORY "
+	env["DRIVEBROWSER_CACHE_TTL"] = "5m"
+	env["DRIVEBROWSER_CACHE_SCAN_INTERVAL"] = "1h"
+	env["DRIVEBROWSER_CACHE_SCAN_CONCURRENCY"] = "2"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cache.Backend != CacheBackendMemory || cfg.Cache.TTL != "5m" || cfg.Cache.ScanInterval != "1h" || cfg.Cache.ScanConcurrency != 2 {
+		t.Fatalf("Unexpected env cache overrides: %+v", cfg.Cache)
+	}
+
+	for _, invalid := range []map[string]string{
+		{"DRIVEBROWSER_CACHE_BACKEND": "redis"},
+		{"DRIVEBROWSER_CACHE_TTL": "0s"},
+		{"DRIVEBROWSER_CACHE_TTL": "-5m"},
+		{"DRIVEBROWSER_CACHE_TTL": "bad"},
+		{"DRIVEBROWSER_CACHE_SCAN_INTERVAL": "-1m"},
+		{"DRIVEBROWSER_CACHE_SCAN_INTERVAL": "invalid"},
+		{"DRIVEBROWSER_CACHE_SCAN_CONCURRENCY": "0"},
+		{"DRIVEBROWSER_CACHE_SCAN_CONCURRENCY": "65"},
+		{"DRIVEBROWSER_CACHE_SCAN_CONCURRENCY": "abc"},
+	} {
+		testEnv := map[string]string{}
+		for k, v := range invalid {
+			testEnv[k] = v
+		}
+		badLookup := func(key string) (string, bool) { value, ok := testEnv[key]; return value, ok }
+		if _, err := load([]string{"--config", path}, io.Discard, badLookup); err == nil {
+			t.Errorf("Expected validation error for %v", invalid)
+		}
 	}
 }

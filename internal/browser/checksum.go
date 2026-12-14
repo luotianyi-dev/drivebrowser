@@ -2,6 +2,8 @@ package browser
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -77,6 +79,7 @@ type checksumBlock struct {
 }
 
 func (h *Handler) loadChecksums(ctx context.Context, entries []entry) []checksumBlock {
+	cd, hasCache := h.drive.(cachedDrive)
 	var blocks []checksumBlock
 	for _, item := range entries {
 		if len(blocks) >= maxChecksumFilesPerDir {
@@ -88,7 +91,15 @@ func (h *Handler) loadChecksums(ctx context.Context, entries []entry) []checksum
 		if item.Size != nil && *item.Size > maxChecksumFileBytes {
 			continue
 		}
-		content, ok := h.readChecksumFile(ctx, item.id)
+		var content string
+		var ok bool
+		if hasCache {
+			content, ok = cd.ReadChecksum(ctx, item.id, item.modifiedTime, func(c context.Context) (string, bool, error) {
+				return h.readChecksumFile(c, item.id)
+			})
+		} else {
+			content, ok, _ = h.readChecksumFile(ctx, item.id)
+		}
 		if !ok {
 			continue
 		}
@@ -102,22 +113,28 @@ func (h *Handler) loadChecksums(ctx context.Context, entries []entry) []checksum
 	return blocks
 }
 
-func (h *Handler) readChecksumFile(ctx context.Context, id string) (string, bool) {
+func (h *Handler) readChecksumFile(ctx context.Context, id string) (string, bool, error) {
 	resp, err := h.drive.Download(ctx, id, "")
-	if err != nil || resp == nil {
-		return "", false
+	if err != nil {
+		return "", false, err
+	}
+	if resp == nil {
+		return "", false, errors.New("Empty upstream checksum response")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", false
+		return "", false, fmt.Errorf("Upstream checksum status %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumFileBytes+1))
-	if err != nil || len(data) > maxChecksumFileBytes || !utf8.Valid(data) {
-		return "", false
+	if err != nil {
+		return "", false, err
+	}
+	if len(data) > maxChecksumFileBytes || !utf8.Valid(data) {
+		return "", false, nil
 	}
 	content := strings.TrimRight(string(data), "\r\n")
 	if strings.TrimSpace(content) == "" {
-		return "", false
+		return "", false, nil
 	}
-	return content, true
+	return content, true, nil
 }

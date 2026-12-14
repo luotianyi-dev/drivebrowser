@@ -86,6 +86,7 @@ site_name = "drivebrowser"
 - `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。
 - `mask` 匹配的文件（夹）将不展示在目录列表中，但依然可通过 URL 下载。
 - `disallow` 匹配的文件（夹）既不展示在目录列表中，也会被禁止下载（返回 404）。
+- 启用目录缓存后，文件夹大小统计与后台扫描会自动跳过被 `mask` 与 `disallow` 匹配的路径；直接通过 URL 访问 `mask` 路径时仍会按需单层查询并正常提供下载。
 
 #### `[ui]`
 
@@ -122,6 +123,17 @@ site_name = "drivebrowser"
 | `[i18n.zh-Hans] breadcrumb_home_text` | `DRIVEBROWSER_I18N_ZH_HANS_BREADCRUMB_HOME_TEXT` | 简体中文界面下的面包屑根节点文案 |
 | `[i18n.zh-Hant] site_name` | `DRIVEBROWSER_I18N_ZH_HANT_SITE_NAME` | 繁體中文界面下的网站名称 |
 | `[i18n.zh-Hant] breadcrumb_home_text` | `DRIVEBROWSER_I18N_ZH_HANT_BREADCRUMB_HOME_TEXT` | 繁體中文界面下的面包屑根节点文案 |
+
+#### `[cache]`
+
+`[cache]` 下的配置用于目录树元数据缓存、校验文件预览缓存与文件夹大小统计，均不提供命令行参数。
+
+| TOML 字段 | 环境变量 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `backend` | `DRIVEBROWSER_CACHE_BACKEND` | `memory` | 缓存后端：`memory`（内存 KV 缓存）或 `none`（关闭缓存，文件夹大小显示为 `—`） |
+| `ttl` | `DRIVEBROWSER_CACHE_TTL` | `10m` | 目录元数据逻辑过期时间（Soft TTL，如 `10m`、`1h`；过期后立即返回旧缓存并在后台异步刷新） |
+| `scan_interval` | `DRIVEBROWSER_CACHE_SCAN_INTERVAL` | `30m` | 后台全量目录树扫描与文件夹大小汇总间隔（设为 `0` 或 `0s` 则仅在启动时后台扫描一次） |
+| `scan_concurrency` | `DRIVEBROWSER_CACHE_SCAN_CONCURRENCY` | `4` | 后台扫描请求 Google Drive API 的并发数（`1`～`64`） |
 
 ## 运行方式
 ### 直接运行

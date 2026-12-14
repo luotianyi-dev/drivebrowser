@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -32,6 +33,9 @@ const (
 	BreadcrumbRootCustom = "custom"
 	BreadcrumbRootSite   = "site"
 	BreadcrumbRootFolder = "root"
+
+	CacheBackendMemory = "memory"
+	CacheBackendNone   = "none"
 )
 
 type ServerConfig struct {
@@ -81,12 +85,40 @@ type I18nConfig struct {
 	ZhHant I18nLocaleConfig `toml:"zh-Hant"`
 }
 
+type CacheConfig struct {
+	Backend         string `toml:"backend"`
+	TTL             string `toml:"ttl"`
+	ScanInterval    string `toml:"scan_interval"`
+	ScanConcurrency int    `toml:"scan_concurrency"`
+}
+
+func (c CacheConfig) TTLDuration() (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(c.TTL))
+	if err != nil || d <= 0 {
+		return 0, errors.New("cache.ttl must be a positive duration (e.g. 10m)")
+	}
+	return d, nil
+}
+
+func (c CacheConfig) ScanIntervalDuration() (time.Duration, error) {
+	raw := strings.TrimSpace(c.ScanInterval)
+	if raw == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 0 {
+		return 0, errors.New("cache.scan_interval must be 0 or a non-negative duration (e.g. 30m)")
+	}
+	return d, nil
+}
+
 type Config struct {
 	Server ServerConfig `toml:"server"`
 	Google GoogleConfig `toml:"google"`
 	Rules  RulesConfig  `toml:"rules"`
 	UI     UIConfig     `toml:"ui"`
 	I18n   I18nConfig   `toml:"i18n"`
+	Cache  CacheConfig  `toml:"cache"`
 }
 
 func Load(args []string, help io.Writer) (Config, error) {
@@ -143,6 +175,12 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			FilelistSizeMaxUnit:   SizeMaxUnitT,
 			FilelistSizePrecision: 2,
 		},
+		Cache: CacheConfig{
+			Backend:         CacheBackendMemory,
+			TTL:             "10m",
+			ScanInterval:    "30m",
+			ScanConcurrency: 4,
+		},
 	}
 	path, explicit := env("DRIVEBROWSER_CONFIG")
 	if set["config"] {
@@ -183,6 +221,9 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		{"", "I18N_ZH_HANS_BREADCRUMB_HOME_TEXT", &cfg.I18n.ZhHans.BreadcrumbHomeText, ""},
 		{"", "I18N_ZH_HANT_SITE_NAME", &cfg.I18n.ZhHant.SiteName, ""},
 		{"", "I18N_ZH_HANT_BREADCRUMB_HOME_TEXT", &cfg.I18n.ZhHant.BreadcrumbHomeText, ""},
+		{"", "CACHE_BACKEND", &cfg.Cache.Backend, ""},
+		{"", "CACHE_TTL", &cfg.Cache.TTL, ""},
+		{"", "CACHE_SCAN_INTERVAL", &cfg.Cache.ScanInterval, ""},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -250,6 +291,16 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		}
 		cfg.UI.FilelistSizePrecision = parsed
 	}
+	if value, ok := env("DRIVEBROWSER_CACHE_SCAN_CONCURRENCY"); ok {
+		parsed, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return Config{}, errors.New("DRIVEBROWSER_CACHE_SCAN_CONCURRENCY must be an integer")
+		}
+		cfg.Cache.ScanConcurrency = parsed
+	}
+	cfg.Cache.Backend = strings.ToLower(strings.TrimSpace(cfg.Cache.Backend))
+	cfg.Cache.TTL = strings.TrimSpace(cfg.Cache.TTL)
+	cfg.Cache.ScanInterval = strings.TrimSpace(cfg.Cache.ScanInterval)
 	cfg.UI.FooterABTestHintText = strings.TrimSpace(cfg.UI.FooterABTestHintText)
 	cfg.UI.FilelistSizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.FilelistSizeMaxUnit))
 	for _, locale := range []*I18nLocaleConfig{&cfg.I18n.EN, &cfg.I18n.ZhHans, &cfg.I18n.ZhHant} {
@@ -470,6 +521,16 @@ func (cfg Config) validate() error {
 		return errors.New("ui.breadcrumb_home_text must be nonempty when ui.breadcrumb_home_mode is custom")
 	case cfg.UI.FooterCustomHTML != "" && cfg.UI.FooterCustomHTMLFile != "":
 		return errors.New("ui.footer_custom_html and ui.footer_custom_html_file are mutually exclusive")
+	case cfg.Cache.Backend != CacheBackendMemory && cfg.Cache.Backend != CacheBackendNone:
+		return errors.New("cache.backend must be memory or none")
+	case cfg.Cache.ScanConcurrency < 1 || cfg.Cache.ScanConcurrency > 64:
+		return errors.New("cache.scan_concurrency must be between 1 and 64")
+	}
+	if _, err := cfg.Cache.TTLDuration(); err != nil {
+		return err
+	}
+	if _, err := cfg.Cache.ScanIntervalDuration(); err != nil {
+		return err
 	}
 	for _, ruleList := range []struct {
 		name  string

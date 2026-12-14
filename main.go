@@ -15,6 +15,7 @@ import (
 
 	"drivebrowser/internal/browser"
 	"drivebrowser/internal/buildinfo"
+	"drivebrowser/internal/cache"
 	"drivebrowser/internal/config"
 	"drivebrowser/internal/gdrive"
 )
@@ -53,6 +54,30 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	officeExport := cfg.Google.NativeExport == config.ExportOffice
+	var driveSource browser.Drive = drive
+	if cfg.Cache.Backend == config.CacheBackendMemory {
+		ttl, err := cfg.Cache.TTLDuration()
+		if err != nil {
+			_ = listener.Close()
+			return err
+		}
+		scanInterval, err := cfg.Cache.ScanIntervalDuration()
+		if err != nil {
+			_ = listener.Close()
+			return err
+		}
+		tree := cache.NewTree(ctx, drive, cache.NewMemoryStore(), cache.Options{
+			TTL:             ttl,
+			ScanInterval:    scanInterval,
+			ScanConcurrency: cfg.Cache.ScanConcurrency,
+			Mask:            cfg.Rules.Mask,
+			Disallow:        cfg.Rules.Disallow,
+			OfficeExport:    officeExport,
+		})
+		defer tree.Close()
+		driveSource = tree
+	}
 	info := buildinfo.Current()
 	footer := browser.Footer{
 		Version:    info.Version,
@@ -69,7 +94,7 @@ func run(ctx context.Context, args []string) error {
 		sizeUnit = "si"
 	}
 	server := &http.Server{
-		Handler: browser.New(drive, cfg.UI.SiteName, cfg.Rules.Mask, cfg.Rules.Disallow, cfg.Google.NativeExport == config.ExportOffice, footer).
+		Handler: browser.New(driveSource, cfg.UI.SiteName, cfg.Rules.Mask, cfg.Rules.Disallow, officeExport, footer).
 			WithUI(browser.UI{
 				SizeUnit:           sizeUnit,
 				SizeMaxUnit:        cfg.UI.FilelistSizeMaxUnit,

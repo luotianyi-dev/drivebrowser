@@ -18,13 +18,19 @@ import (
 	"testing"
 	"time"
 
+	"drivebrowser/internal/cache"
 	"drivebrowser/internal/gdrive"
 	"google.golang.org/api/googleapi"
 )
 
 type fakeDrive struct {
-	children map[string][]gdrive.Item
-	transfer func(context.Context, string, string) (*http.Response, error)
+	children      map[string][]gdrive.Item
+	items         map[string]gdrive.Item
+	itemErr       map[string]error
+	childrenCalls int
+	getCalls      int
+	transferCalls int
+	transfer      func(context.Context, string, string) (*http.Response, error)
 }
 
 func (d *fakeDrive) Root() gdrive.Item {
@@ -32,6 +38,7 @@ func (d *fakeDrive) Root() gdrive.Item {
 }
 
 func (d *fakeDrive) Children(_ context.Context, parent, name string) ([]gdrive.Item, error) {
+	d.childrenCalls++
 	var result []gdrive.Item
 	for _, item := range d.children[parent] {
 		if name == "" || item.Name == name {
@@ -41,7 +48,30 @@ func (d *fakeDrive) Children(_ context.Context, parent, name string) ([]gdrive.I
 	return result, nil
 }
 
+func (d *fakeDrive) Get(_ context.Context, id string) (gdrive.Item, error) {
+	d.getCalls++
+	if d.itemErr != nil {
+		if err, ok := d.itemErr[id]; ok && err != nil {
+			return gdrive.Item{}, err
+		}
+	}
+	if d.items != nil {
+		if item, ok := d.items[id]; ok {
+			return item, nil
+		}
+	}
+	for _, list := range d.children {
+		for _, item := range list {
+			if item.ID == id {
+				return item, nil
+			}
+		}
+	}
+	return gdrive.Item{}, &googleapi.Error{Code: http.StatusNotFound}
+}
+
 func (d *fakeDrive) Download(ctx context.Context, id, byteRange string) (*http.Response, error) {
+	d.transferCalls++
 	return d.transfer(ctx, id, byteRange)
 }
 
@@ -1261,7 +1291,7 @@ func TestDownloadDomainSelector(t *testing.T) {
 func TestI18nNegotiationAndRendering(t *testing.T) {
 	// Verify every locale catalog is complete.
 	for lang, cat := range catalogs {
-		for _, status := range []int{400, 404, 405, 406, 409, 416, 500, 502} {
+		for _, status := range []int{400, 404, 405, 406, 409, 416, 500, 502, 503} {
 			if cat.HTTPStatus[strconv.Itoa(status)] == "" {
 				t.Errorf("Locale %s missing HTTP status %d", lang, status)
 			}
@@ -1359,6 +1389,357 @@ func TestI18nNegotiationAndRendering(t *testing.T) {
 	if w := request(h, "/assets/lang.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
 		t.Fatalf("/assets/lang.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
 	}
+}
+
+func TestCachedFolderSizesChecksumsAndLiveDownloadLength(t *testing.T) {
+	releaseA := object("rel-a", "app.tar.gz", "application/gzip")
+	releaseA.Size = new(int64(1500))
+	sums := object("sums", "SHA256SUMS", "text/plain")
+	sums.Size = new(int64(32))
+	subFile := object("sub-f", "sub.bin", "application/octet-stream")
+	subFile.Size = new(int64(500))
+	maskedFile := object("mask-f", "ignore.tmp", "application/octet-stream")
+	maskedFile.Size = new(int64(9000))
+
+	d := &fakeDrive{
+		children: map[string][]gdrive.Item{
+			"root": {
+				object("releases", "releases", gdrive.FolderMIME),
+				sums,
+				maskedFile,
+			},
+			"releases": {
+				releaseA,
+				object("nested", "nested", gdrive.FolderMIME),
+			},
+			"nested": {
+				subFile,
+			},
+		},
+		items: make(map[string]gdrive.Item),
+	}
+	d.transfer = func(_ context.Context, id, _ string) (*http.Response, error) {
+		if id == "sums" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("e3b0c44298fc1c149afbf4c8996fb924  app.tar.gz\n")),
+			}, nil
+		}
+		// Simulate upstream omitting Content-Length (as on large binary files in #24).
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(strings.Repeat("x", 2400))),
+		}, nil
+	}
+
+	noAutoScan := false
+	tree := cache.NewTree(t.Context(), d, cache.NewMemoryStore(), cache.Options{
+		TTL:       10 * time.Minute,
+		Mask:      []string{"**/*.tmp"},
+		StartScan: &noAutoScan,
+	})
+	defer tree.Close()
+
+	if err := tree.ScanOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	listCallsAfterScan := d.childrenCalls
+
+	h := New(tree, "Drivebrowser", []string{"**/*.tmp"}, nil, true, Footer{}).WithUI(UI{
+		SizeUnit:      "si",
+		SizeMaxUnit:   "T",
+		SizePrecision: 2,
+	})
+
+	// HTML and JSON listings use cached directory tree and aggregated folder size (1500 + 500 = 2000 B = 2.00 KB),
+	// and repeated HTML loads do not re-download SHA256SUMS.
+	html1 := request(h, "/_/", "").Body.String()
+	html2 := request(h, "/_/", "").Body.String()
+	if d.childrenCalls != listCallsAfterScan {
+		t.Fatalf("Expected 0 upstream Children calls on cached directory listing, got +%d", d.childrenCalls-listCallsAfterScan)
+	}
+	if d.transferCalls != 1 {
+		t.Fatalf("Expected SHA256SUMS to be downloaded once and cached, got %d downloads", d.transferCalls)
+	}
+	if !strings.Contains(html1, `data-type="folder" data-name="releases" data-size="2000"`) ||
+		!strings.Contains(html1, "<td>2.00 KB</td>") ||
+		html1 != html2 {
+		t.Fatalf("Unexpected cached HTML folder size or checksum output: %s", html1)
+	}
+
+	jsonResp := request(h, "/_/", listingType)
+	var payload listing
+	if err := json.Unmarshal(jsonResp.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Entries) != 2 || payload.Entries[0].Name != "releases" || payload.Entries[0].Size == nil || *payload.Entries[0].Size != 2000 {
+		t.Fatalf("Unexpected JSON folder size entry: %+v", payload.Entries)
+	}
+
+	// Simulate in-place file update on Google Drive from 1500 -> 2400 bytes before download.
+	updatedRelease := releaseA
+	updatedRelease.Size = new(int64(2400))
+	d.items["rel-a"] = updatedRelease
+
+	dlResp := request(h, "/_/releases/app.tar.gz", "")
+	if dlResp.Code != http.StatusOK || dlResp.Header().Get("Content-Length") != "2400" || dlResp.Body.Len() != 2400 {
+		t.Fatalf("Expected live Content-Length=2400 on download, got status=%d header=%q body=%d",
+			dlResp.Code, dlResp.Header().Get("Content-Length"), dlResp.Body.Len())
+	}
+	if d.childrenCalls != listCallsAfterScan {
+		t.Fatalf("Expected path resolution on download to use cached directory tree without Children API calls")
+	}
+
+	// The live metadata fetched during download also patched dir:<releases> in cache (2400 + 500 = 2900).
+	relJSON := request(h, "/_/releases/", listingType)
+	var relPayload listing
+	if err := json.Unmarshal(relJSON.Body.Bytes(), &relPayload); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range relPayload.Entries {
+		if e.Name == "app.tar.gz" && (e.Size == nil || *e.Size != 2400) {
+			t.Fatalf("Expected cached app.tar.gz size to update to 2400, got %v", e.Size)
+		}
+	}
+}
+
+func TestDownloadStrictMissingLengthRejectsWith503AndShortCircuitsCooldown(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	clock := func() time.Time { return now }
+
+	bigFile := object("big", "model.gguf", "application/octet-stream")
+	bigFile.Size = new(int64(999))
+	smallFile := object("small", "note.txt", "text/plain")
+	smallFile.Size = new(int64(5))
+	goneFile := object("gone", "deleted.bin", "application/octet-stream")
+	goneFile.Size = new(int64(123))
+
+	var bodyClosed bool
+	d := &fakeDrive{
+		children: map[string][]gdrive.Item{
+			"root": {bigFile, smallFile, goneFile},
+		},
+		itemErr: map[string]error{
+			"big": &googleapi.Error{
+				Code:   http.StatusForbidden,
+				Errors: []googleapi.ErrorItem{{Reason: "userRateLimitExceeded"}},
+			},
+			"small": errors.New("Metadata glitch"),
+			"gone":  &googleapi.Error{Code: http.StatusNotFound},
+		},
+	}
+	d.transfer = func(_ context.Context, id, _ string) (*http.Response, error) {
+		if id == "small" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Length": {"5"}},
+				Body:       io.NopCloser(strings.NewReader("hello")),
+			}, nil
+		}
+		stream := &streamBody{remaining: 999}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       closeObserver{ReadCloser: stream, onClose: func() { bodyClosed = true; _ = stream.Close() }},
+		}, nil
+	}
+
+	noAutoScan := false
+	tree := cache.NewTree(t.Context(), d, cache.NewMemoryStoreWithClock(clock), cache.Options{
+		TTL:       10 * time.Minute,
+		StartScan: &noAutoScan,
+		Now:       clock,
+		Jitter:    func(dur time.Duration) time.Duration { return dur },
+	})
+	defer tree.Close()
+	if err := tree.ScanOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	h := New(tree, "Drivebrowser", nil, nil, true, Footer{})
+
+	// 1. Missing upstream Content-Length + rate-limited Files.Get closes upstream body without
+	// falling back to cached Size=999, returns 503 with Retry-After: 60, and locks fileID for 60s.
+	w1 := request(h, "/_/model.gguf", "")
+	if w1.Code != http.StatusServiceUnavailable || w1.Header().Get("Retry-After") != "60" || !bodyClosed {
+		t.Fatalf("Expected 503 with Retry-After=60 and closed upstream body, got code=%d retry=%q closed=%v",
+			w1.Code, w1.Header().Get("Retry-After"), bodyClosed)
+	}
+
+	// Subsequent retry during the 60s cooldown short-circuits before calling Download() or Get().
+	transfersBefore := d.transferCalls
+	getsBefore := d.getCalls
+	now = now.Add(30 * time.Second)
+	w2 := request(h, "/_/model.gguf", "")
+	if w2.Code != http.StatusServiceUnavailable || w2.Header().Get("Retry-After") != "60" ||
+		d.transferCalls != transfersBefore || d.getCalls != getsBefore {
+		t.Fatalf("Expected cooldown short-circuit with 0 upstream calls, got code=%d transfers=+%d gets=+%d",
+			w2.Code, d.transferCalls-transfersBefore, d.getCalls-getsBefore)
+	}
+
+	// After 60s cooldown expires, a second rate-limit escalates backoff to 120s (Retry-After: 120).
+	now = now.Add(30 * time.Second)
+	w3 := request(h, "/_/model.gguf", "")
+	if w3.Code != http.StatusServiceUnavailable || w3.Header().Get("Retry-After") != "120" {
+		t.Fatalf("Expected escalated Retry-After=120 on second rate-limit failure, got code=%d retry=%q",
+			w3.Code, w3.Header().Get("Retry-After"))
+	}
+
+	// 2. Small file where upstream Download() already carries Content-Length still succeeds (200 OK)
+	// even if background Files.Get fails, and direct Download() failure still returns 502.
+	wSmall := request(h, "/_/note.txt", "")
+	if wSmall.Code != http.StatusOK || wSmall.Header().Get("Content-Length") != "5" || wSmall.Body.String() != "hello" {
+		t.Fatalf("Expected file with upstream Content-Length to succeed despite Get failure: code=%d len=%q",
+			wSmall.Code, wSmall.Header().Get("Content-Length"))
+	}
+
+	// 3. Missing Content-Length where Files.Get returns 404 responds with 404 and prunes parent cache.
+	wGone := request(h, "/_/deleted.bin", "")
+	if wGone.Code != http.StatusNotFound {
+		t.Fatalf("Expected 404 when Files.Get reports deleted item, got %d", wGone.Code)
+	}
+	transfersBefore = d.transferCalls
+	wGone2 := request(h, "/_/deleted.bin", "")
+	if wGone2.Code != http.StatusNotFound || d.transferCalls != transfersBefore {
+		t.Fatalf("Expected pruned deleted file to 404 in memory without upstream transfer")
+	}
+
+	// 4. Direct upstream Download() failure continues to return 502 Bad Gateway.
+	d.transfer = func(context.Context, string, string) (*http.Response, error) {
+		return nil, errors.New("Direct stream failure")
+	}
+	wStreamErr := request(h, "/_/note.txt", "")
+	if wStreamErr.Code != http.StatusBadGateway {
+		t.Fatalf("Expected 502 on direct Download() error, got %d", wStreamErr.Code)
+	}
+}
+
+func TestAcceptJSONAndListingTypeErrorResponses(t *testing.T) {
+	d := fixture()
+	jsonFile := object("manifest", "manifest.json", "application/json")
+	jsonFile.Size = new(int64(2))
+	d.children["root"] = append(d.children["root"], jsonFile)
+	d.transfer = func(_ context.Context, id, _ string) (*http.Response, error) {
+		if id == "manifest" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Length": {"2"}, "Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader("{}")),
+			}, nil
+		}
+		return nil, errors.New("Upstream failure")
+	}
+	h := New(d, "Drivebrowser", nil, nil, true, Footer{})
+
+	sendReq := func(method, target, accept string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://internal.test"+target, nil)
+		if accept != "" {
+			r.Header.Set("Accept", accept)
+		}
+		// Explicitly pass Chinese language preferences to ensure JSON errors remain strictly English.
+		r.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+		r.AddCookie(&http.Cookie{Name: langCookie, Value: "zh-Hans"})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	decodeErrorMessage := func(t *testing.T, w *httptest.ResponseRecorder) string {
+		t.Helper()
+		if got := w.Header().Get("Content-Type"); got != jsonType {
+			t.Fatalf("Content-Type = %q, want %q; body=%s", got, jsonType, w.Body.String())
+		}
+		if got := w.Header().Get("Vary"); got != "Accept" {
+			t.Fatalf("Vary = %q, want Accept", got)
+		}
+		if strings.Contains(w.Body.String(), "<!doctype html>") || strings.Contains(w.Body.String(), "<html") {
+			t.Fatalf("Expected non-HTML response, got %s", w.Body.String())
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("Invalid JSON error body %q: %v", w.Body.String(), err)
+		}
+		msg, ok := payload["message"].(string)
+		if !ok || len(payload) != 1 || msg == "" {
+			t.Fatalf("Unexpected JSON error object: %v", payload)
+		}
+		return msg
+	}
+
+	// 1. Primary Accept = application/json must reject directory listing with 406 English JSON
+	// instructing the caller to use proper content negotiation (even when */* fallback is present).
+	for _, accept := range []string{
+		"application/json",
+		"application/json, text/plain, */*",
+		"application/json, text/html;q=0.8",
+		"text/html;q=0.4, application/json;q=0.9",
+	} {
+		w := sendReq(http.MethodGet, "/_/", accept)
+		if w.Code != http.StatusNotAcceptable {
+			t.Fatalf("GET /_/ with Accept %q returned %d, want 406", accept, w.Code)
+		}
+		msg := decodeErrorMessage(t, w)
+		if !strings.Contains(msg, listingType) || !strings.Contains(msg, "application/json") {
+			t.Fatalf("Expected content negotiation instruction for Accept %q, got %q", accept, msg)
+		}
+	}
+
+	// Errors on other paths with primary Accept = application/json also return English JSON with negotiation instructions.
+	wJSON404 := sendReq(http.MethodGet, "/_/does-not-exist", "application/json")
+	if wJSON404.Code != http.StatusNotFound {
+		t.Fatalf("Expected 404, got %d", wJSON404.Code)
+	}
+	if msg := decodeErrorMessage(t, wJSON404); !strings.Contains(msg, "The requested item could not be found.") || !strings.Contains(msg, listingType) {
+		t.Fatalf("Unexpected 404 application/json message: %q", msg)
+	}
+
+	// Downloading an actual .json file hosted on Drive still succeeds when Accept is application/json.
+	wJSONFile := sendReq(http.MethodGet, "/_/manifest.json", "application/json")
+	if wJSONFile.Code != http.StatusOK || wJSONFile.Body.String() != "{}" {
+		t.Fatalf("Expected .json file download to succeed, got HTTP %d %q", wJSONFile.Code, wJSONFile.Body.String())
+	}
+
+	// 2. Primary Accept = listingType returns non-HTML English JSON error messages across error codes.
+	for _, tc := range []struct {
+		method, path, accept string
+		wantStatus           int
+		wantMessage          string
+	}{
+		{http.MethodGet, "/_/missing", listingType, http.StatusNotFound, "The requested item could not be found."},
+		{http.MethodGet, "/_/missing", listingType + ", text/html;q=0.8", http.StatusNotFound, "The requested item could not be found."},
+		{http.MethodGet, "/_/missing", listingType + ", text/html", http.StatusNotFound, "The requested item could not be found."},
+		{http.MethodPost, "/_/", listingType, http.StatusMethodNotAllowed, "This service only supports GET and HEAD requests."},
+		{http.MethodGet, "/_/duplicate/", listingType, http.StatusConflict, "Multiple Google Drive items have the same name at this path."},
+		{http.MethodGet, "/_/Slides", listingType, http.StatusBadGateway, "Google Drive could not export this document."},
+	} {
+		w := sendReq(tc.method, tc.path, tc.accept)
+		if w.Code != tc.wantStatus {
+			t.Fatalf("%s %s (Accept: %s) returned %d, want %d", tc.method, tc.path, tc.accept, w.Code, tc.wantStatus)
+		}
+		if got := decodeErrorMessage(t, w); got != tc.wantMessage {
+			t.Fatalf("%s %s message = %q, want %q", tc.method, tc.path, got, tc.wantMessage)
+		}
+	}
+
+	// 3. When text/html is primary, HTML localized error rendering continues unchanged.
+	wHTML := sendReq(http.MethodGet, "/_/missing", "text/html, "+listingType)
+	if wHTML.Code != http.StatusNotFound || wHTML.Header().Get("Content-Type") != htmlType || !strings.Contains(wHTML.Body.String(), "找不到请求的资源。") {
+		t.Fatalf("Expected localized HTML error when text/html is primary, got %d %q %s",
+			wHTML.Code, wHTML.Header().Get("Content-Type"), wHTML.Body.String())
+	}
+}
+
+type closeObserver struct {
+	io.ReadCloser
+	onClose func()
+}
+
+func (c closeObserver) Close() error {
+	if c.onClose != nil {
+		c.onClose()
+	}
+	return c.ReadCloser.Close()
 }
 
 type streamBody struct {

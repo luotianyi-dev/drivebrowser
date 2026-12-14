@@ -23,7 +23,8 @@
     "409": "衝突",
     "416": "無法滿足要求的範圍",
     "500": "內部伺服器錯誤",
-    "502": "不正確的閘道"
+    "502": "不正確的閘道",
+    "503": "服務無法使用"
   },
   "errors": {
     "method_not_allowed": "此服務僅支援 GET 與 HEAD 請求。",
@@ -36,6 +37,7 @@
     "render_failed": "無法算繪目錄頁面。",
     "range_not_satisfiable": "請求的位元組範圍超出了檔案大小。",
     "download_failed": "Google Drive 無法下載此檔案。",
+    "download_unavailable": "此檔案目前暫時無法下載，請稍後再試。",
     "export_failed": "Google Drive 無法匯出此文件。"
   }
 }

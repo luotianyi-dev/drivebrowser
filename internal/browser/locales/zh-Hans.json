@@ -23,7 +23,8 @@
     "409": "冲突",
     "416": "请求的范围无法满足",
     "500": "内部服务器错误",
-    "502": "错误的网关"
+    "502": "错误的网关",
+    "503": "服务不可用"
   },
   "errors": {
     "method_not_allowed": "此服务仅支持 GET 和 HEAD 请求。",
@@ -36,6 +37,7 @@
     "render_failed": "无法渲染目录页面。",
     "range_not_satisfiable": "请求的字节范围超出了文件大小。",
     "download_failed": "Google Drive 无法下载此文件。",
+    "download_unavailable": "此文件当前暂时无法下载，请稍后再试。",
     "export_failed": "Google Drive 无法导出此文档。"
   }
 }

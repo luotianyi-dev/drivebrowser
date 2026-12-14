@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -19,8 +20,9 @@ import (
 )
 
 const (
-	FolderMIME = "application/vnd.google-apps.folder"
-	fileFields = "id,name,mimeType,size,modifiedTime,trashed,capabilities(canDownload)"
+	FolderMIME      = "application/vnd.google-apps.folder"
+	fileFields      = "id,name,mimeType,size,modifiedTime,trashed,capabilities(canDownload)"
+	rateLimitHeader = "X-Drivebrowser-Rate-Limit-Reason"
 )
 
 type Item struct {
@@ -128,24 +130,112 @@ type driveTransport struct{ http.RoundTripper }
 func (t driveTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	response, err := t.RoundTripper.RoundTrip(request)
 	if err == nil && (response.StatusCode < 200 || response.StatusCode >= 300) {
+		if response.StatusCode == http.StatusForbidden && response.Body != nil {
+			if reason := readRateLimitReason(response.Body); reason != "" {
+				if response.Header == nil {
+					response.Header = make(http.Header)
+				}
+				response.Header.Set(rateLimitHeader, reason)
+			}
+		}
 		// The generated client buffers error bodies. Only the status and headers are needed.
-		response.Body.Close()
+		if response.Body != nil {
+			response.Body.Close()
+		}
 		response.Body = http.NoBody
 		response.ContentLength = 0
 	}
 	return response, err
 }
 
+func readRateLimitReason(body io.Reader) string {
+	data, err := io.ReadAll(io.LimitReader(body, 4096))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	var payload struct {
+		Error struct {
+			Errors []struct {
+				Reason string `json:"reason"`
+			} `json:"errors"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return ""
+	}
+	for _, item := range payload.Error.Errors {
+		if canonical := canonicalRateLimitReason(item.Reason); canonical != "" {
+			return canonical
+		}
+	}
+	return ""
+}
+
+func canonicalRateLimitReason(reason string) string {
+	switch reason {
+	case "rateLimitExceeded":
+		return "rateLimitExceeded"
+	case "userRateLimitExceeded":
+		return "userRateLimitExceeded"
+	case "downloadQuotaExceeded":
+		return "downloadQuotaExceeded"
+	case "sharingRateLimitExceeded":
+		return "sharingRateLimitExceeded"
+	case "quotaExceeded":
+		return "quotaExceeded"
+	default:
+		return ""
+	}
+}
+
+func upstreamAPIError(response *http.Response) error {
+	apiErr := &googleapi.Error{Code: response.StatusCode}
+	if response.StatusCode == http.StatusForbidden {
+		reason := canonicalRateLimitReason(response.Header.Get(rateLimitHeader))
+		if reason == "" && response.Body != nil && response.Body != http.NoBody {
+			reason = readRateLimitReason(response.Body)
+		}
+		if reason != "" {
+			apiErr.Errors = []googleapi.ErrorItem{{Reason: reason}}
+		}
+	}
+	return apiErr
+}
+
+// IsRateLimitError reports whether err represents an upstream Google Drive
+// HTTP 429 or quota/rate-limit HTTP 403 response.
+func IsRateLimitError(err error) bool {
+	var apiErr *googleapi.Error
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if apiErr.Code == http.StatusTooManyRequests {
+		return true
+	}
+	if apiErr.Code == http.StatusForbidden {
+		for _, item := range apiErr.Errors {
+			if canonicalRateLimitReason(item.Reason) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c *Client) Root() Item { return c.root }
 
 func (c *Client) Children(ctx context.Context, parentID, exactName string) ([]Item, error) {
+	pageSize := "1000"
+	if exactName != "" {
+		pageSize = "100"
+	}
 	query := url.Values{
 		"q":                 {"'" + quoteQuery(parentID) + "' in parents and trashed = false"},
 		"fields":            {"nextPageToken,incompleteSearch,files(" + fileFields + ")"},
 		"spaces":            {"drive"},
 		"corpora":           {"user"},
 		"supportsAllDrives": {"true"},
-		"pageSize":          {"100"},
+		"pageSize":          {pageSize},
 	}
 	if c.sharedID != "" {
 		query.Set("corpora", "drive")
@@ -196,7 +286,7 @@ func (c *Client) listPage(ctx context.Context, query url.Values) (listPage, erro
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return listPage{}, &googleapi.Error{Code: response.StatusCode}
+		return listPage{}, upstreamAPIError(response)
 	}
 	var page listPage
 	if err := json.NewDecoder(response.Body).Decode(&page); err != nil {
@@ -206,6 +296,30 @@ func (c *Client) listPage(ctx context.Context, query url.Values) (listPage, erro
 		return listPage{}, errors.New("Google Drive returned an incomplete search")
 	}
 	return page, nil
+}
+
+func (c *Client) Get(ctx context.Context, id string) (Item, error) {
+	query := url.Values{
+		"fields":            {fileFields},
+		"supportsAllDrives": {"true"},
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.service.BasePath+"files/"+url.PathEscape(id)+"?"+query.Encode(), nil)
+	if err != nil {
+		return Item{}, err
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return Item{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return Item{}, upstreamAPIError(response)
+	}
+	var item Item
+	if err := json.NewDecoder(response.Body).Decode(&item); err != nil {
+		return Item{}, err
+	}
+	return item, nil
 }
 
 func (c *Client) Download(ctx context.Context, id, byteRange string) (*http.Response, error) {

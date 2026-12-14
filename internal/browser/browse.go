@@ -8,7 +8,9 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
+	"drivebrowser/internal/cache"
 	"drivebrowser/internal/gdrive"
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -25,6 +27,21 @@ type Drive interface {
 	Children(ctx context.Context, parentID, exactName string) ([]gdrive.Item, error)
 	Download(ctx context.Context, id, byteRange string) (*http.Response, error)
 	Export(ctx context.Context, id, format string) (*http.Response, error)
+}
+
+type cachedDrive interface {
+	Directory(ctx context.Context, folderID, relPath string) (cache.CachedDir, error)
+	ReadChecksum(ctx context.Context, fileID string, modifiedTime time.Time, loader func(context.Context) (string, bool, error)) (string, bool)
+	CheckFileDownloadBlock(ctx context.Context, fileID string) (bool, int)
+	MarkFileDownloadBlocked(ctx context.Context, fileID string) int
+	StartFileRefresh(parentID, parentRelPath, fileID string) *cache.FileRefresh
+}
+
+type resolvedPath struct {
+	item          gdrive.Item
+	parentID      string
+	parentRelPath string
+	kind          resourceType
 }
 
 type resourceType struct {
@@ -58,31 +75,56 @@ func (h *Handler) classify(item gdrive.Item) resourceType {
 	return resourceType{kind: "file"}
 }
 
-func (h *Handler) resolve(ctx context.Context, names []string) (gdrive.Item, resourceType, error) {
+func (h *Handler) resolve(ctx context.Context, names []string) (resolvedPath, error) {
 	item := h.drive.Root()
 	kind := resourceType{kind: "folder"}
+	cd, hasCache := h.drive.(cachedDrive)
+	var parentID, parentRelPath string
 	for i, name := range names {
-		if kind.kind != "folder" || matches(h.disallow, strings.Join(names[:i+1], "/")) {
-			return gdrive.Item{}, resourceType{}, errNotFound
+		childRelPath := strings.Join(names[:i+1], "/")
+		if kind.kind != "folder" || matches(h.disallow, childRelPath) {
+			return resolvedPath{}, errNotFound
 		}
-		items, err := h.drive.Children(ctx, item.ID, name)
-		if err != nil {
-			return gdrive.Item{}, resourceType{}, err
+		parentID = item.ID
+		parentRelPath = strings.Join(names[:i], "/")
+
+		var items []gdrive.Item
+		if hasCache {
+			dir, err := cd.Directory(ctx, parentID, parentRelPath)
+			if err != nil {
+				return resolvedPath{}, err
+			}
+			for _, child := range dir.Children {
+				if !child.Item.Trashed && child.Item.Name == name {
+					items = append(items, child.Item)
+				}
+			}
+		} else {
+			var err error
+			items, err = h.drive.Children(ctx, parentID, name)
+			if err != nil {
+				return resolvedPath{}, err
+			}
 		}
 		switch len(items) {
 		case 0:
-			return gdrive.Item{}, resourceType{}, errNotFound
+			return resolvedPath{}, errNotFound
 		case 1:
 			item = items[0]
 		default:
-			return gdrive.Item{}, resourceType{}, errConflict
+			return resolvedPath{}, errConflict
 		}
 		kind = h.classify(item)
 		if kind.kind == "" {
-			return gdrive.Item{}, resourceType{}, errNotFound
+			return resolvedPath{}, errNotFound
 		}
 	}
-	return item, kind, nil
+	return resolvedPath{
+		item:          item,
+		parentID:      parentID,
+		parentRelPath: parentRelPath,
+		kind:          kind,
+	}, nil
 }
 
 type entry struct {
@@ -97,6 +139,7 @@ type entry struct {
 	DownloadHref string `json:"-"`
 	Icon         string `json:"-"`
 	id           string
+	modifiedTime time.Time
 }
 
 var extensionIcons = map[string]string{
@@ -266,33 +309,64 @@ func (e entry) SizeAttr() string {
 }
 
 func (h *Handler) entries(ctx context.Context, parentID string, names []string, origin string) ([]entry, error) {
-	items, err := h.drive.Children(ctx, parentID, "")
-	if err != nil {
-		return nil, err
+	relPath := strings.Join(names, "/")
+	var children []cache.CachedChild
+	if cd, ok := h.drive.(cachedDrive); ok {
+		dir, err := cd.Directory(ctx, parentID, relPath)
+		if err != nil {
+			return nil, err
+		}
+		children = dir.Children
+	} else {
+		items, err := h.drive.Children(ctx, parentID, "")
+		if err != nil {
+			return nil, err
+		}
+		children = make([]cache.CachedChild, len(items))
+		for i, item := range items {
+			children[i] = cache.CachedChild{Item: item}
+		}
 	}
-	entries := make([]entry, 0, len(items))
-	parentPath := strings.Join(names, "/")
+
+	entries := make([]entry, 0, len(children))
+	parentPath := relPath
 	if parentPath != "" {
 		parentPath += "/"
 	}
 	parentURL := browseURL(names, true)
-	for _, item := range items {
-		path := parentPath + item.Name
+	for _, child := range children {
+		item := child.Item
+		itemPath := parentPath + item.Name
 		kind := h.classify(item).kind
-		if kind == "" || matches(h.disallow, path) || matches(h.mask, path) {
+		if kind == "" || matches(h.disallow, itemPath) || matches(h.mask, itemPath) {
 			continue
 		}
 		href := parentURL + url.PathEscape(item.Name)
 		size := item.Size
-		if kind == "folder" {
-			path += "/"
+		switch {
+		case kind == "folder":
+			itemPath += "/"
 			href += "/"
+			size = child.TotalSize
+		case strings.HasPrefix(item.MIMEType, "application/vnd.google-apps."):
 			size = nil
 		}
 		if size != nil && *size < 0 {
 			size = nil
 		}
-		entries = append(entries, entry{kind, item.Name, size, item.ModifiedTime.Unix(), "/" + path, origin + href, href, href, iconForEntry(kind, item.Name), item.ID})
+		entries = append(entries, entry{
+			Type:         kind,
+			Name:         item.Name,
+			Size:         size,
+			ModifiedAt:   item.ModifiedTime.Unix(),
+			Path:         "/" + itemPath,
+			URL:          origin + href,
+			Href:         href,
+			DownloadHref: href,
+			Icon:         iconForEntry(kind, item.Name),
+			id:           item.ID,
+			modifiedTime: item.ModifiedTime,
+		})
 	}
 	return entries, nil
 }

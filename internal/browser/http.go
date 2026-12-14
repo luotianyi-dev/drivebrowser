@@ -13,13 +13,17 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"drivebrowser/internal/cache"
 	"drivebrowser/internal/gdrive"
 	"google.golang.org/api/googleapi"
 )
 
 const (
-	schemaPath = "/schema/fs-content"
+	schemaPath             = "/schema/fs-content"
+	missingLengthWaitLimit = 60 * time.Second
+	jsonNegotiationMessage = "Media type application/json is not supported. Use Accept: " + listingType + " for JSON directory listings."
 
 	strictCSP        = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 	unsafeScriptsCSP = "default-src 'self' https: http:; style-src 'self' 'unsafe-inline' https: http:; script-src 'self' 'unsafe-inline' https: http:; img-src 'self' data: https: http:; connect-src 'self' https: http:; base-uri 'none'; frame-ancestors 'none'"
@@ -93,13 +97,13 @@ func DefaultUI() UI {
 }
 
 type Handler struct {
-	drive        Drive
-	siteName     string
-	mask         []string
-	disallow     []string
-	officeExport bool
-	footer       Footer
-	ui           UI
+	drive           Drive
+	siteName        string
+	mask            []string
+	disallow        []string
+	officeExport    bool
+	footer          Footer
+	ui              UI
 	publicDir       string
 	strictCSP       bool
 	downloadDomains []string
@@ -232,7 +236,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, http.StatusNotFound, func(m messages) string { return m.Errors.NotFound })
 		return
 	}
-	item, kind, err := h.resolve(r.Context(), names)
+	resolved, err := h.resolve(r.Context(), names)
 	if err != nil {
 		switch {
 		case errors.Is(err, errNotFound):
@@ -244,7 +248,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	folder := kind.kind == "folder"
+	folder := resolved.kind.kind == "folder"
 	if folder {
 		w.Header().Set("Vary", "Accept")
 	}
@@ -253,10 +257,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if folder {
-		h.serveDirectory(w, r, item, names)
+		h.serveDirectory(w, r, resolved.item, names)
 		return
 	}
-	h.serveDownload(w, r, item, kind)
+	h.serveDownload(w, r, resolved)
 }
 
 func redirect(w http.ResponseWriter, r *http.Request, path string) {
@@ -427,7 +431,23 @@ func formatSize(size *int64, unitSystem, maxUnit string, precision int) string {
 	return "—"
 }
 
-func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, item gdrive.Item, kind resourceType) {
+func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, target resolvedPath) {
+	item := target.item
+	kind := target.kind
+	cd, hasCache := h.drive.(cachedDrive)
+	if hasCache {
+		if blocked, retryAfter := cd.CheckFileDownloadBlock(r.Context(), item.ID); blocked {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			h.writeError(w, r, http.StatusServiceUnavailable, func(m messages) string { return m.Errors.DownloadUnavailable })
+			return
+		}
+	}
+
+	var refresh *cache.FileRefresh
+	if hasCache {
+		refresh = cd.StartFileRefresh(target.parentID, target.parentRelPath, item.ID)
+	}
+
 	name := item.Name
 	var response *http.Response
 	var err error
@@ -455,14 +475,47 @@ func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, item gdr
 	}
 	defer response.Body.Close()
 
+	var resolvedLength *int64
+	if kind.format == "" && response.StatusCode == http.StatusOK &&
+		response.Header.Get("Content-Length") == "" && response.Header.Get("Content-Encoding") == "" {
+		if hasCache {
+			res, completed := refresh.Wait(r.Context(), missingLengthWaitLimit)
+			if !completed {
+				if r.Context().Err() != nil {
+					return
+				}
+				retryAfter := cd.MarkFileDownloadBlocked(r.Context(), item.ID)
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				h.writeError(w, r, http.StatusServiceUnavailable, func(m messages) string { return m.Errors.DownloadUnavailable })
+				return
+			}
+			switch res.Outcome {
+			case cache.RefreshNotFound:
+				h.writeError(w, r, http.StatusNotFound, func(m messages) string { return m.Errors.NotFound })
+				return
+			case cache.RefreshUnavailable:
+				retryAfter := cd.MarkFileDownloadBlocked(r.Context(), item.ID)
+				w.Header().Set("Retry-After", strconv.Itoa(max(res.RetryAfter, retryAfter)))
+				h.writeError(w, r, http.StatusServiceUnavailable, func(m messages) string { return m.Errors.DownloadUnavailable })
+				return
+			case cache.RefreshOK:
+				if res.Item.Size != nil && *res.Item.Size >= 0 {
+					resolvedLength = res.Item.Size
+				}
+			}
+		} else if item.Size != nil && *item.Size >= 0 {
+			resolvedLength = item.Size
+		}
+	}
+
 	copyHeaders(w.Header(), response.Header, "Content-Type", "Content-Length", "Content-Encoding")
 	if kind.format == "" {
 		copyHeaders(w.Header(), response.Header, "Accept-Ranges", "Content-Range")
 		if w.Header().Get("Accept-Ranges") == "" {
 			w.Header().Set("Accept-Ranges", "bytes")
 		}
-		if response.StatusCode == http.StatusOK && w.Header().Get("Content-Length") == "" && w.Header().Get("Content-Encoding") == "" && item.Size != nil && *item.Size >= 0 {
-			w.Header().Set("Content-Length", strconv.FormatInt(*item.Size, 10))
+		if resolvedLength != nil {
+			w.Header().Set("Content-Length", strconv.FormatInt(*resolvedLength, 10))
 		}
 	}
 	if w.Header().Get("Content-Type") == "" {
@@ -490,15 +543,30 @@ func copyHeaders(dst, src http.Header, names ...string) {
 	}
 }
 
+type jsonErrorResponse struct {
+	Message string `json:"message"`
+}
+
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, status int, msgFn func(messages) string) {
+	switch primaryAccept(r.Header.Values("Accept")) {
+	case jsonMedia:
+		w.Header().Set("Vary", "Accept")
+		message := jsonNegotiationMessage
+		if status != http.StatusNotAcceptable {
+			message = msgFn(catalogs[LangEN]) + " " + jsonNegotiationMessage
+		}
+		writeJSONError(w, r, status, message)
+		return
+	case listingType:
+		w.Header().Set("Vary", "Accept")
+		writeJSONError(w, r, status, msgFn(catalogs[LangEN]))
+		return
+	}
+
 	lang := negotiateLanguage(r)
 	msg := catalogs[lang]
 	siteName := h.siteNameFor(lang)
-	if w.Header().Get("Vary") == "Accept" {
-		w.Header().Set("Vary", "Accept, Accept-Language, Cookie")
-	} else {
-		w.Header().Set("Vary", "Accept-Language, Cookie")
-	}
+	w.Header().Set("Vary", "Accept, Accept-Language, Cookie")
 	var body bytes.Buffer
 	title := msg.statusText(status)
 	message := msgFn(msg)
@@ -518,6 +586,14 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, status int,
 		return
 	}
 	writeBytes(w, r, status, htmlType, body.Bytes())
+}
+
+func writeJSONError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(jsonErrorResponse{Message: message})
+	writeBytes(w, r, status, jsonType, buf.Bytes())
 }
 
 func writeBytes(w http.ResponseWriter, r *http.Request, status int, contentType string, data []byte) {
