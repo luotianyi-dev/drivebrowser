@@ -29,6 +29,7 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{"size": d
 var (
 	stylesheet = readAsset("style.css")
 	searchJS   = readAsset("search.js")
+	sortJS     = readAsset("sort.js")
 	schema     = readAsset("fs-content.schema.json")
 )
 
@@ -89,6 +90,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/assets/search.js":
 		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", searchJS)
+		return
+	case "/assets/sort.js":
+		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", sortJS)
 		return
 	}
 	if !strings.HasPrefix(path, browsePrefix+"/") {
@@ -151,7 +155,6 @@ type directoryPage struct {
 	Title       string
 	Breadcrumbs []breadcrumb
 	Entries     []entry
-	Ordering    ordering
 	Footer      Footer
 }
 
@@ -190,14 +193,9 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 		breadcrumbs = append(breadcrumbs, breadcrumb{Name: name, Href: browseURL(names[:i+1], true)})
 	}
 	breadcrumbs[len(breadcrumbs)-1].Current = true
-	query := r.URL.Query()
-	order := ordering{column: "name", descending: query.Get("order") == "desc"}
-	if query.Get("sort") == "size" {
-		order.column = "size"
-	}
-	order.sort(entries)
+	sortDefault(entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, breadcrumbs[len(breadcrumbs)-1].Name, breadcrumbs, entries, order, h.footer}
+	page := directoryPage{h.siteName, breadcrumbs[len(breadcrumbs)-1].Name, breadcrumbs, entries, h.footer}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
 		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")
@@ -205,11 +203,6 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	}
 	writeBytes(w, r, http.StatusOK, htmlType, body.Bytes())
 }
-
-func (o ordering) NameLink() string { return o.linkFor("name") }
-func (o ordering) SizeLink() string { return o.linkFor("size") }
-func (o ordering) NameSort() string { return o.ariaSort("name") }
-func (o ordering) SizeSort() string { return o.ariaSort("size") }
 
 func displaySize(size *int64) string {
 	if size == nil {

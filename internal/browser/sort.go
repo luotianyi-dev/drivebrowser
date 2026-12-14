@@ -6,12 +6,7 @@ import (
 	"strings"
 )
 
-type ordering struct {
-	column     string
-	descending bool
-}
-
-func (o ordering) sort(entries []entry) {
+func sortDefault(entries []entry) {
 	slices.SortStableFunc(entries, func(a, b entry) int {
 		if a.Type == "folder" && b.Type != "folder" {
 			return -1
@@ -19,44 +14,8 @@ func (o ordering) sort(entries []entry) {
 		if a.Type != "folder" && b.Type == "folder" {
 			return 1
 		}
-		if o.column == "size" {
-			switch {
-			case a.Size == nil && b.Size != nil:
-				return 1
-			case a.Size != nil && b.Size == nil:
-				return -1
-			case a.Size != nil && b.Size != nil && *a.Size != *b.Size:
-				return o.direction(cmp.Compare(*a.Size, *b.Size))
-			}
-			return compareNames(a.Name, b.Name)
-		}
-		return o.direction(compareNames(a.Name, b.Name))
+		return compareNames(a.Name, b.Name)
 	})
-}
-
-func (o ordering) direction(result int) int {
-	if o.descending {
-		return -result
-	}
-	return result
-}
-
-func (o ordering) linkFor(column string) string {
-	direction := "asc"
-	if o.column == column && !o.descending {
-		direction = "desc"
-	}
-	return "?sort=" + column + "&order=" + direction
-}
-
-func (o ordering) ariaSort(column string) string {
-	if o.column != column {
-		return "none"
-	}
-	if o.descending {
-		return "descending"
-	}
-	return "ascending"
 }
 
 func compareNames(left, right string) int {

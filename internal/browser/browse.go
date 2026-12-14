@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"drivebrowser/internal/gdrive"
@@ -92,6 +93,13 @@ type entry struct {
 	URL        string `json:"url"`
 
 	Href string `json:"-"`
+}
+
+func (e entry) SizeAttr() string {
+	if e.Size == nil {
+		return ""
+	}
+	return strconv.FormatInt(*e.Size, 10)
 }
 
 func (h *Handler) entries(ctx context.Context, parentID string, names []string, origin string) ([]entry, error) {

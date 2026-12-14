@@ -6,6 +6,7 @@
   <title>{{.Title}} · {{.SiteName}}</title>
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/search.js" defer></script>
+  <script src="/assets/sort.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -32,16 +33,16 @@
     {{end}}
     {{if .Entries}}
     <div class="directory">
-      <table aria-label="Folder contents">
+      <table aria-label="Folder contents" data-directory-table>
         <thead>
           <tr>
-            <th scope="col" aria-sort="{{.Ordering.NameSort}}"><a href="{{.Ordering.NameLink}}">Name</a></th>
-            <th scope="col" aria-sort="{{.Ordering.SizeSort}}"><a href="{{.Ordering.SizeLink}}">Size</a></th>
+            <th scope="col" aria-sort="ascending"><button type="button" class="sort-button" data-sort="name">Name</button></th>
+            <th scope="col" aria-sort="none"><button type="button" class="sort-button" data-sort="size">Size</button></th>
           </tr>
         </thead>
         <tbody>
           {{range .Entries}}
-          <tr data-entry>
+          <tr data-entry data-type="{{.Type}}" data-name="{{.Name}}" data-size="{{.SizeAttr}}">
             <td>
               <a class="item" href="{{.Href}}">
                 <span class="item-icon {{.Type}}" aria-hidden="true"></span>

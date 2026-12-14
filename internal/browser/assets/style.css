@@ -123,9 +123,19 @@ h1 {
 table { width: 100%; border-collapse: collapse; }
 th, td { padding-inline: clamp(.75rem, 3vw, 1.5rem); }
 th { background: #edf2f7; text-align: left; font-size: .875rem; }
-th a { display: inline-block; padding-block: .72rem; }
-th[aria-sort="ascending"] a::after { content: " ↑" / ""; }
-th[aria-sort="descending"] a::after { content: " ↓" / ""; }
+.sort-button {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: .72rem 0;
+  font: inherit;
+  font-weight: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.sort-button:hover, .sort-button:focus-visible { text-decoration: underline; text-underline-offset: .2em; }
+th[aria-sort="ascending"] .sort-button::after { content: " ↑" / ""; }
+th[aria-sort="descending"] .sort-button::after { content: " ↓" / ""; }
 th:last-child, td:last-child { text-align: right; white-space: nowrap; }
 td { border-top: 1px solid var(--border); }
 td:last-child { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }

@@ -156,9 +156,16 @@ func TestRoutesAndVisibility(t *testing.T) {
 			t.Errorf("HTML exposed %q", hidden)
 		}
 	}
-	if !strings.Contains(root, `href="?sort=name&amp;order=desc"`) || strings.Contains(root, "#ZgotmplZ") ||
+	if strings.Contains(root, "?sort=") || strings.Contains(root, "#ZgotmplZ") ||
+		!strings.Contains(root, `data-sort="name"`) || !strings.Contains(root, `data-sort="size"`) ||
+		!strings.Contains(root, `data-size="0"`) || !strings.Contains(root, `data-size=""`) ||
 		!strings.Contains(root, "<td>0 B</td>") || !strings.Contains(root, "<td>—</td>") {
-		t.Fatal("HTML did not render sort links and file sizes")
+		t.Fatal("HTML did not render client-side sort controls and file sizes")
+	}
+	if w := request(h, "/assets/sort.js", ""); w.Code != http.StatusOK ||
+		w.Header().Get("Content-Type") != "text/javascript; charset=utf-8" ||
+		!strings.Contains(w.Body.String(), "data-directory-table") {
+		t.Fatalf("Unexpected /assets/sort.js response: %d, %v", w.Code, w.Header())
 	}
 	withDisabledExport := New(d, "Drivebrowser", nil, []string{"private/**"}, false, Footer{})
 	if w := request(withDisabledExport, "/_/My%20r%C3%A9sum%C3%A9", listingType); w.Code != 404 {
@@ -275,24 +282,25 @@ func TestDirectoryOrdering(t *testing.T) {
 		{Type: "file", Name: "unknown"},
 		{Type: "file", Name: "zero", Size: new(int64(0))},
 	}
-	for _, tc := range []struct {
-		order ordering
-		want  []string
-	}{
-		{ordering{"name", false}, []string{"folder2", "folder10", "file1", "file2", "file10", "unknown", "zero"}},
-		{ordering{"name", true}, []string{"folder10", "folder2", "zero", "unknown", "file10", "file2", "file1"}},
-		{ordering{"size", false}, []string{"folder2", "folder10", "zero", "file2", "file1", "file10", "unknown"}},
-		{ordering{"size", true}, []string{"folder2", "folder10", "file1", "file10", "file2", "zero", "unknown"}},
-	} {
-		ordered := slices.Clone(entries)
-		tc.order.sort(ordered)
-		var names []string
-		for _, entry := range ordered {
-			names = append(names, entry.Name)
-		}
-		if !slices.Equal(names, tc.want) {
-			t.Errorf("%+v returned %v, want %v", tc.order, names, tc.want)
-		}
+	want := []string{"folder2", "folder10", "file1", "file2", "file10", "unknown", "zero"}
+	ordered := slices.Clone(entries)
+	sortDefault(ordered)
+	var names []string
+	for _, entry := range ordered {
+		names = append(names, entry.Name)
+	}
+	if !slices.Equal(names, want) {
+		t.Errorf("sortDefault returned %v, want %v", names, want)
+	}
+
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
+	defaultBody := request(h, "/_/", "").Body.String()
+	queryBody := request(h, "/_/?sort=size&order=desc", "").Body.String()
+	if defaultBody != queryBody {
+		t.Errorf("Expected server HTML to ignore ?sort= query parameters")
+	}
+	if strings.Contains(queryBody, `aria-sort="descending"`) {
+		t.Errorf("Expected server HTML to always start with default ascending sort")
 	}
 }
 
