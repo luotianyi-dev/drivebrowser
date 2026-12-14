@@ -391,6 +391,121 @@ func TestDownloadStreamsAndClosesOnCancellation(t *testing.T) {
 	}
 }
 
+func TestDownloadFallbackHeaders(t *testing.T) {
+	sized := object("sized", "sized.bin", "application/octet-stream")
+	sized.Size = new(int64(918552576))
+	unsized := object("unsized", "unsized.bin", "application/octet-stream")
+	doc := object("doc", "notes", "application/vnd.google-apps.document")
+	doc.Size = new(int64(1234))
+
+	cases := []struct {
+		name              string
+		path              string
+		rangeHeader       string
+		upstreamStatus    int
+		upstreamHeader    http.Header
+		wantStatus        int
+		wantAcceptRanges  string
+		wantContentLength string
+		wantContentRange  string
+	}{
+		{
+			name:              "200 normal file uses item.Size and Accept-Ranges fallback",
+			path:              "/_/sized.bin",
+			upstreamStatus:    http.StatusOK,
+			upstreamHeader:    http.Header{},
+			wantStatus:        http.StatusOK,
+			wantAcceptRanges:  "bytes",
+			wantContentLength: "918552576",
+		},
+		{
+			name:              "200 gzip normal file omits Content-Length fallback",
+			path:              "/_/sized.bin",
+			upstreamStatus:    http.StatusOK,
+			upstreamHeader:    http.Header{"Content-Encoding": {"gzip"}},
+			wantStatus:        http.StatusOK,
+			wantAcceptRanges:  "bytes",
+			wantContentLength: "",
+		},
+		{
+			name:              "200 normal file preserves upstream Accept-Ranges and Content-Length",
+			path:              "/_/sized.bin",
+			upstreamStatus:    http.StatusOK,
+			upstreamHeader:    http.Header{"Accept-Ranges": {"none"}, "Content-Length": {"42"}},
+			wantStatus:        http.StatusOK,
+			wantAcceptRanges:  "none",
+			wantContentLength: "42",
+		},
+		{
+			name:              "206 partial content preserves fragment Content-Length and adds Accept-Ranges",
+			path:              "/_/sized.bin",
+			rangeHeader:       "bytes=0-2",
+			upstreamStatus:    http.StatusPartialContent,
+			upstreamHeader:    http.Header{"Content-Length": {"3"}, "Content-Range": {"bytes 0-2/918552576"}},
+			wantStatus:        http.StatusPartialContent,
+			wantAcceptRanges:  "bytes",
+			wantContentLength: "3",
+			wantContentRange:  "bytes 0-2/918552576",
+		},
+		{
+			name:              "200 unsized normal file omits Content-Length",
+			path:              "/_/unsized.bin",
+			upstreamStatus:    http.StatusOK,
+			upstreamHeader:    http.Header{},
+			wantStatus:        http.StatusOK,
+			wantAcceptRanges:  "bytes",
+			wantContentLength: "",
+		},
+		{
+			name:              "200 Google native export omits Accept-Ranges and item.Size fallback",
+			path:              "/_/notes",
+			upstreamStatus:    http.StatusOK,
+			upstreamHeader:    http.Header{},
+			wantStatus:        http.StatusOK,
+			wantAcceptRanges:  "",
+			wantContentLength: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDrive{
+				children: map[string][]gdrive.Item{
+					"root": {sized, unsized, doc},
+				},
+				transfer: func(context.Context, string, string) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: tc.upstreamStatus,
+						Header:     tc.upstreamHeader.Clone(),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				},
+			}
+			r := httptest.NewRequest(http.MethodGet, "http://internal.test"+tc.path, nil)
+			if tc.rangeHeader != "" {
+				r.Header.Set("Range", tc.rangeHeader)
+			}
+			w := httptest.NewRecorder()
+			New(d, "Drivebrowser", nil, nil, true, Footer{}).ServeHTTP(w, r)
+
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", w.Code, tc.wantStatus)
+			}
+			if got := w.Header().Get("Accept-Ranges"); got != tc.wantAcceptRanges {
+				t.Errorf("Accept-Ranges = %q, want %q", got, tc.wantAcceptRanges)
+			}
+			if got := w.Header().Get("Content-Length"); got != tc.wantContentLength {
+				t.Errorf("Content-Length = %q, want %q", got, tc.wantContentLength)
+			}
+			if tc.wantContentRange != "" {
+				if got := w.Header().Get("Content-Range"); got != tc.wantContentRange {
+					t.Errorf("Content-Range = %q, want %q", got, tc.wantContentRange)
+				}
+			}
+		})
+	}
+}
+
 func TestFooterVersionAndDebugInfo(t *testing.T) {
 	base := Footer{
 		Version:   "v1.2.3",

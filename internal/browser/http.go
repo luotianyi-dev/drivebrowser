@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"drivebrowser/internal/gdrive"
@@ -257,6 +258,12 @@ func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, item gdr
 	copyHeaders(w.Header(), response.Header, "Content-Type", "Content-Length", "Content-Encoding")
 	if kind.format == "" {
 		copyHeaders(w.Header(), response.Header, "Accept-Ranges", "Content-Range")
+		if w.Header().Get("Accept-Ranges") == "" {
+			w.Header().Set("Accept-Ranges", "bytes")
+		}
+		if response.StatusCode == http.StatusOK && w.Header().Get("Content-Length") == "" && w.Header().Get("Content-Encoding") == "" && item.Size != nil && *item.Size >= 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(*item.Size, 10))
+		}
 	}
 	if w.Header().Get("Content-Type") == "" {
 		contentType := kind.format
