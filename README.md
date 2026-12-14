@@ -61,6 +61,7 @@ disallow = ["private/**"]
 | `ui.breadcrumb_root_mode` | `DRIVEBROWSER_UI_BREADCRUMB_ROOT_MODE` | 无 | `custom` | 面包屑根节点展示模式：`custom`（使用自定义文案）、`site`（网站名称）或 `root`（根目录名） |
 | `ui.breadcrumb_root_text` | `DRIVEBROWSER_UI_BREADCRUMB_ROOT_TEXT` | 无 | `Home` | `ui.breadcrumb_root_mode` 为 `custom` 时面包屑根节点的显示文案 |
 | `ui.fixed_row_height` | `DRIVEBROWSER_UI_FIXED_ROW_HEIGHT` | 无 | `true` | 是否固定目录列表行高并对过长文件名显示单行省略号 |
+| `public.dir` | `DRIVEBROWSER_PUBLIC_DIR` | 无 | 空 | 公共静态文件目录（运行时读取，支持覆盖 `robots.txt`、`llms.txt`、`favicon.svg` 等；不存在时回退至内置默认值） |
 
 注：
 1. `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。
@@ -68,6 +69,7 @@ disallow = ["private/**"]
 3. `--disallow` 匹配的文件（夹）既不展示在目录列表中，也会被禁止下载（返回 404）。
 4. `footer.*` 配置归属 TOML 的 `[footer]` 子表，可通过对应的 `DRIVEBROWSER_FOOTER_*` 环境变量覆盖，不提供命令行参数。`DRIVEBROWSER_FOOTER_ALLOW_UNSAFE_SCRIPTS` 与 `DRIVEBROWSER_AB_VERSION` 仅支持通过环境变量配置。
 5. `ui.*` 配置归属 TOML 的 `[ui]` 子表，均可通过对应的 `DRIVEBROWSER_UI_*` 环境变量覆盖，不提供命令行参数。
+6. `public.dir` 归属 TOML 的 `[public]` 子表，可通过 `DRIVEBROWSER_PUBLIC_DIR` 环境变量覆盖，不提供命令行参数。内置路由（`/_/`、`/assets/`、`/schema/`、`/healthz`、`/readyz`）优先级高于公共静态文件，无法被外部文件覆盖。
 
 ## 运行方式
 ### 直接运行

@@ -94,7 +94,7 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 		{"--size-unit=si"}, {"--ui-size-unit=si"}, {"--size-max-unit=G"}, {"--size-precision=2"},
 		{"--home-title-mode=site"}, {"--title-separator=|"}, {"--breadcrumb-root-mode=site"}, {"--breadcrumb-root-text=Root"},
 		{"--fixed-row-height=false"}, {"--custom-html=<p>x</p>"}, {"--footer-custom-html=<p>x</p>"},
-		{"--allow-unsafe-scripts=true"}, {"--footer-allow-unsafe-scripts=true"},
+		{"--allow-unsafe-scripts=true"}, {"--footer-allow-unsafe-scripts=true"}, {"--public-dir=/tmp"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -378,5 +378,36 @@ custom_html = "<p>Legal notice</p>"
 	}
 	if _, err := load([]string{"--config", badTOML}, io.Discard, lookup); err == nil {
 		t.Error("Expected allow_unsafe_scripts in TOML [footer] to be rejected")
+	}
+}
+
+func TestPublicDirConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "public.toml")
+	data := `service_account_base64 = "e30="
+root_folder_id = "root"
+
+[public]
+dir = "static"
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDir := filepath.Join(dir, "static")
+	if cfg.Public.Dir != wantDir {
+		t.Fatalf("Public.Dir = %q, want %q", cfg.Public.Dir, wantDir)
+	}
+
+	env["DRIVEBROWSER_PUBLIC_DIR"] = "/srv/public"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil || cfg.Public.Dir != "/srv/public" {
+		t.Fatalf("Expected DRIVEBROWSER_PUBLIC_DIR override, got %q, %v", cfg.Public.Dir, err)
 	}
 }

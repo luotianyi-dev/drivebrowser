@@ -98,6 +98,7 @@ type Handler struct {
 	officeExport bool
 	footer       Footer
 	ui           UI
+	publicDir    string
 }
 
 func New(drive Drive, siteName string, mask, disallow []string, officeExport bool, footer Footer) *Handler {
@@ -133,6 +134,11 @@ func (h *Handler) WithUI(ui UI) *Handler {
 	return h
 }
 
+func (h *Handler) WithPublicDir(dir string) *Handler {
+	h.publicDir = strings.TrimSpace(dir)
+	return h
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	csp := strictCSP
@@ -163,11 +169,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/assets/sort.js":
 		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", sortJS)
 		return
-	case "/assets/favicon.svg", "/favicon.svg":
+	case "/assets/favicon.svg":
 		writeBytes(w, r, http.StatusOK, "image/svg+xml; charset=utf-8", faviconSVG)
 		return
 	}
 	if !strings.HasPrefix(path, browsePrefix+"/") {
+		if h.servePublicFile(w, r, path) {
+			return
+		}
 		h.writeError(w, r, http.StatusNotFound, "The requested item could not be found.")
 		return
 	}

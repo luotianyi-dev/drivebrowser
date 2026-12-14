@@ -52,6 +52,10 @@ type UIConfig struct {
 	FixedRowHeight     bool   `toml:"fixed_row_height"`
 }
 
+type PublicConfig struct {
+	Dir string `toml:"dir"`
+}
+
 type Config struct {
 	ServiceAccountFile   string       `toml:"service_account_file"`
 	ServiceAccountBase64 string       `toml:"service_account_base64"`
@@ -64,6 +68,7 @@ type Config struct {
 	SiteName             string       `toml:"site_name"`
 	Footer               FooterConfig `toml:"footer"`
 	UI                   UIConfig     `toml:"ui"`
+	Public               PublicConfig `toml:"public"`
 }
 
 func Load(args []string, help io.Writer) (Config, error) {
@@ -144,6 +149,7 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 		{"", "UI_TITLE_SEPARATOR", &cfg.UI.TitleSeparator, ""},
 		{"", "UI_BREADCRUMB_ROOT_MODE", &cfg.UI.BreadcrumbRootMode, ""},
 		{"", "UI_BREADCRUMB_ROOT_TEXT", &cfg.UI.BreadcrumbRootText, ""},
+		{"", "PUBLIC_DIR", &cfg.Public.Dir, ""},
 	} {
 		if set[field.name] {
 			*field.dst = field.cli
@@ -282,6 +288,13 @@ func readTOML(path string, explicit bool, cfg *Config) error {
 			return errors.New("Could not resolve service_account_file relative to the TOML configuration")
 		}
 		cfg.ServiceAccountFile = absolutePath
+	}
+	if cfg.Public.Dir != "" && !filepath.IsAbs(cfg.Public.Dir) {
+		absolutePath, err := filepath.Abs(filepath.Join(filepath.Dir(path), cfg.Public.Dir))
+		if err != nil {
+			return errors.New("Could not resolve public.dir relative to the TOML configuration")
+		}
+		cfg.Public.Dir = absolutePath
 	}
 	return nil
 }

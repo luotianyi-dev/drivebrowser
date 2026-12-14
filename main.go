@@ -70,7 +70,7 @@ func run(ctx context.Context, args []string) error {
 			BreadcrumbRootMode: cfg.UI.BreadcrumbRootMode,
 			BreadcrumbRootText: cfg.UI.BreadcrumbRootText,
 			FixedRowHeight:     cfg.UI.FixedRowHeight,
-		}),
+		}).WithPublicDir(cfg.Public.Dir),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

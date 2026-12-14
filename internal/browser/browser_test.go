@@ -9,6 +9,8 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -947,6 +949,108 @@ func TestFooterCustomHTMLAndCSP(t *testing.T) {
 	})
 	if strings.Contains(request(whitespaceHandler, "/_/", "").Body.String(), "<footer") {
 		t.Error("Whitespace-only custom HTML should not render an empty footer")
+	}
+}
+
+func TestPublicStaticFilesAndFallback(t *testing.T) {
+	// Default embedded fallback without configured publicDir.
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{})
+	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "User-agent: *") {
+		t.Fatalf("Default /robots.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+	if w := request(h, "/llms.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "drivebrowser") {
+		t.Fatalf("Default /llms.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+	if w := request(h, "/favicon.svg", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "image/svg+xml") {
+		t.Fatalf("Default /favicon.svg failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	if w := request(h, "/nonexistent.txt", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("Unexpected status for missing public file: %d", w.Code)
+	}
+
+	// Runtime override, live reload, fallback, reserved route priority, and traversal protection.
+	outer := t.TempDir()
+	secretPath := filepath.Join(outer, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("top-secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	publicDir := filepath.Join(outer, "public")
+	for rel, content := range map[string]string{
+		"robots.txt":        "User-agent: *\nDisallow: /\n",
+		"custom.txt":        "hello public",
+		"nested/info.txt":   "nested info",
+		"assets/style.css":  "/* hijacked */",
+		"assets/hijack.txt": "hijack",
+		"schema/fs-content": `{"hijack":true}`,
+		"schema/other.json": `{"hijack":true}`,
+		"healthz":           "hijacked healthz",
+		"readyz":            "hijacked readyz",
+		"_/hijack.txt":      "hijacked browse",
+	} {
+		full := filepath.Join(publicDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(secretPath, filepath.Join(publicDir, "escape.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	h = New(fixture(), "Drivebrowser", nil, nil, true, Footer{}).WithPublicDir(publicDir)
+	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Disallow: /") {
+		t.Fatalf("External /robots.txt override failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+	if w := request(h, "/custom.txt", ""); w.Code != http.StatusOK || w.Body.String() != "hello public" {
+		t.Fatalf("External /custom.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+	if w := request(h, "/nested/info.txt", ""); w.Code != http.StatusOK || w.Body.String() != "nested info" {
+		t.Fatalf("External /nested/info.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+	// Fallback for file not overridden in publicDir.
+	if w := request(h, "/llms.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "drivebrowser") {
+		t.Fatalf("Fallback /llms.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+
+	// Runtime modification and deletion fallback without recreating Handler.
+	if err := os.WriteFile(filepath.Join(publicDir, "robots.txt"), []byte("User-agent: Bot\nDisallow: /_/\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "User-agent: Bot") {
+		t.Fatalf("Runtime reload of /robots.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+	if err := os.Remove(filepath.Join(publicDir, "robots.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(h, "/robots.txt", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Allow: /") {
+		t.Fatalf("Fallback after deleting /robots.txt failed: HTTP %d, %q", w.Code, w.Body.String())
+	}
+
+	// Built-in routes take precedence over public files.
+	if w := request(h, "/assets/style.css", ""); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "hijacked") {
+		t.Fatalf("/assets/style.css was hijacked: HTTP %d", w.Code)
+	}
+	if w := request(h, "/schema/fs-content", ""); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "hijack") {
+		t.Fatalf("/schema/fs-content was hijacked: HTTP %d", w.Code)
+	}
+	for _, blocked := range []string{
+		"/assets/hijack.txt",
+		"/schema/other.json",
+		"/healthz",
+		"/readyz",
+		"/_/hijack.txt",
+		"/nested/",
+		"/nested",
+		"/../secret.txt",
+		"/%2e%2e/secret.txt",
+		"/nested/%2e%2e/%2e%2e/secret.txt",
+		"/escape.txt",
+	} {
+		if w := request(h, blocked, ""); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "hijack") {
+			t.Errorf("%s should be 404 and not leak external files, got HTTP %d: %q", blocked, w.Code, w.Body.String())
+		}
 	}
 }
 
