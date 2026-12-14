@@ -58,6 +58,7 @@ disallow = ["private/**"]
 | `ui.title_separator` | `DRIVEBROWSER_UI_TITLE_SEPARATOR` | 无 | `·` | 页面 `<title>` 中目录标题与网站名称之间的分隔符（前后空格由程序自动补全，不支持设置为无空格；支持 `\uXXXX` 写法如 `\u00b7`） |
 | `ui.breadcrumb_root_mode` | `DRIVEBROWSER_UI_BREADCRUMB_ROOT_MODE` | 无 | `custom` | 面包屑根节点展示模式：`custom`（使用自定义文案）、`site`（网站名称）或 `root`（根目录名） |
 | `ui.breadcrumb_root_text` | `DRIVEBROWSER_UI_BREADCRUMB_ROOT_TEXT` | 无 | `Home` | `ui.breadcrumb_root_mode` 为 `custom` 时面包屑根节点的显示文案 |
+| `ui.fixed_row_height` | `DRIVEBROWSER_UI_FIXED_ROW_HEIGHT` | 无 | `true` | 是否固定目录列表行高并对过长文件名显示单行省略号 |
 
 注：
 1. `--mask` 和 `--disallow` 可重复传入多个参数，传入空值可清空已有规则；`DRIVEBROWSER_MASK` 和 `DRIVEBROWSER_DISALLOW` 值需为 JSON 字符串数组（例如 `'["**/*.tmp"]'`）。

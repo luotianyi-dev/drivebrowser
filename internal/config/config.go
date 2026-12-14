@@ -47,6 +47,7 @@ type UIConfig struct {
 	TitleSeparator     string `toml:"title_separator"`
 	BreadcrumbRootMode string `toml:"breadcrumb_root_mode"`
 	BreadcrumbRootText string `toml:"breadcrumb_root_text"`
+	FixedRowHeight     bool   `toml:"fixed_row_height"`
 }
 
 type Config struct {
@@ -107,6 +108,7 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			TitleSeparator:     "·",
 			BreadcrumbRootMode: BreadcrumbRootCustom,
 			BreadcrumbRootText: "Home",
+			FixedRowHeight:     true,
 		},
 	}
 	path, explicit := env("DRIVEBROWSER_CONFIG")
@@ -181,6 +183,13 @@ func load(args []string, help io.Writer, env func(string) (string, bool)) (Confi
 			return Config{}, errors.New("DRIVEBROWSER_UI_SIZE_PRECISION must be an integer")
 		}
 		cfg.UI.SizePrecision = parsed
+	}
+	if value, ok := env("DRIVEBROWSER_UI_FIXED_ROW_HEIGHT"); ok {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, errors.New("DRIVEBROWSER_UI_FIXED_ROW_HEIGHT must be a boolean")
+		}
+		cfg.UI.FixedRowHeight = parsed
 	}
 	cfg.UI.SizeMaxUnit = strings.ToUpper(strings.TrimSpace(cfg.UI.SizeMaxUnit))
 	decodedSeparator, err := decodeUnicodeEscapes(cfg.UI.TitleSeparator)

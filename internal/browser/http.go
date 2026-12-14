@@ -62,6 +62,7 @@ type UI struct {
 	TitleSeparator     string
 	BreadcrumbRootMode string
 	BreadcrumbRootText string
+	FixedRowHeight     bool
 }
 
 func DefaultUI() UI {
@@ -73,6 +74,7 @@ func DefaultUI() UI {
 		TitleSeparator:     "·",
 		BreadcrumbRootMode: "custom",
 		BreadcrumbRootText: "Home",
+		FixedRowHeight:     true,
 	}
 }
 
@@ -202,13 +204,14 @@ type breadcrumb struct {
 }
 
 type directoryPage struct {
-	SiteName    string
-	Title       string
-	PageTitle   string
-	Breadcrumbs []breadcrumb
-	Entries     []entry
-	Footer      Footer
-	ui          UI
+	SiteName       string
+	Title          string
+	PageTitle      string
+	Breadcrumbs    []breadcrumb
+	Entries        []entry
+	Footer         Footer
+	FixedRowHeight bool
+	ui             UI
 }
 
 func formatPageTitle(title, siteName, separator string) string {
@@ -288,7 +291,7 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 
 	sortDefault(entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, h.footer, h.ui}
+	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, h.footer, h.ui.FixedRowHeight, h.ui}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
 		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")

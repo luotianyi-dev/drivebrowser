@@ -66,6 +66,7 @@ func run(ctx context.Context, args []string) error {
 			TitleSeparator:     cfg.UI.TitleSeparator,
 			BreadcrumbRootMode: cfg.UI.BreadcrumbRootMode,
 			BreadcrumbRootText: cfg.UI.BreadcrumbRootText,
+			FixedRowHeight:     cfg.UI.FixedRowHeight,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,

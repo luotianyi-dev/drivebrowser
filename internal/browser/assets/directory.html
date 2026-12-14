@@ -32,7 +32,7 @@
     </nav>
     {{end}}
     {{if .Entries}}
-    <div class="directory">
+    <div class="directory{{if .FixedRowHeight}} fixed-rows{{end}}">
       <table aria-label="Folder contents" data-directory-table>
         <thead>
           <tr>
@@ -44,10 +44,10 @@
           {{range .Entries}}
           <tr data-entry data-type="{{.Type}}" data-name="{{.Name}}" data-size="{{.SizeAttr}}">
             <td>
-              <a class="item" href="{{.Href}}">
+              <a class="item" href="{{.Href}}" title="{{.Name}}">
                 <span class="item-icon {{.Type}}" aria-hidden="true"></span>
                 {{if eq .Type "folder"}}<span class="visually-hidden">Folder:</span>{{end}}
-                <span data-name>{{.Name}}</span>
+                <span class="item-name" data-name>{{.Name}}</span>
               </a>
             </td>
             <td>{{$.FormatSize .Size}}</td>

@@ -83,7 +83,8 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.GoogleExport != ExportOffice || cfg.SiteName != "drivebrowser" || cfg.Footer.ShowDebug || cfg.Footer.ABVersion != "" ||
 		cfg.UI.SizeUnit != SizeUnitIEC || cfg.UI.SizeMaxUnit != SizeMaxUnitT || cfg.UI.SizePrecision != 2 ||
 		cfg.UI.HomeTitleMode != HomeTitleRootAndSite || cfg.UI.TitleSeparator != "·" ||
-		cfg.UI.BreadcrumbRootMode != BreadcrumbRootCustom || cfg.UI.BreadcrumbRootText != "Home" {
+		cfg.UI.BreadcrumbRootMode != BreadcrumbRootCustom || cfg.UI.BreadcrumbRootText != "Home" ||
+		!cfg.UI.FixedRowHeight {
 		t.Fatalf("Defaults failed: %+v, %v", cfg, err)
 	}
 	for _, args := range [][]string{
@@ -92,6 +93,7 @@ func TestDefaultAndInvalidConfiguration(t *testing.T) {
 		{"--show-debug=true"}, {"--footer-show-debug=true"}, {"--ab-version=canary"},
 		{"--size-unit=si"}, {"--ui-size-unit=si"}, {"--size-max-unit=G"}, {"--size-precision=2"},
 		{"--home-title-mode=site"}, {"--title-separator=|"}, {"--breadcrumb-root-mode=site"}, {"--breadcrumb-root-text=Root"},
+		{"--fixed-row-height=false"},
 	} {
 		if _, err := load(args, io.Discard, lookup); err == nil || strings.Contains(err.Error(), "TEST_SENTINEL") {
 			t.Errorf("Expected a sanitized configuration error for %v, got %v", args, err)
@@ -284,6 +286,49 @@ breadcrumb_root_text = "Files"
 		got, err := load(nil, io.Discard, func(k string) (string, bool) { v, ok := resetEnv[k]; return v, ok })
 		if err != nil || got.UI.TitleSeparator != tc.want {
 			t.Errorf("TitleSeparator %q = %q (err=%v), want %q", tc.raw, got.UI.TitleSeparator, err, tc.want)
+		}
+	}
+}
+
+func TestUIFixedRowHeightConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ui-rows.toml")
+	data := `service_account_base64 = "e30="
+root_folder_id = "root"
+
+[ui]
+fixed_row_height = false
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UI.FixedRowHeight {
+		t.Fatal("Expected fixed_row_height = false from TOML")
+	}
+
+	env["DRIVEBROWSER_UI_FIXED_ROW_HEIGHT"] = "true"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil || !cfg.UI.FixedRowHeight {
+		t.Fatalf("Expected DRIVEBROWSER_UI_FIXED_ROW_HEIGHT=true to override TOML, got %v, %v", cfg.UI.FixedRowHeight, err)
+	}
+
+	env["DRIVEBROWSER_UI_FIXED_ROW_HEIGHT"] = "false"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil || cfg.UI.FixedRowHeight {
+		t.Fatalf("Expected DRIVEBROWSER_UI_FIXED_ROW_HEIGHT=false to override, got %v, %v", cfg.UI.FixedRowHeight, err)
+	}
+
+	for _, bad := range []string{"yes", "invalid", ""} {
+		env["DRIVEBROWSER_UI_FIXED_ROW_HEIGHT"] = bad
+		if _, err := load([]string{"--config", path}, io.Discard, lookup); err == nil || !strings.Contains(err.Error(), "DRIVEBROWSER_UI_FIXED_ROW_HEIGHT") {
+			t.Errorf("Expected error for DRIVEBROWSER_UI_FIXED_ROW_HEIGHT=%q, got %v", bad, err)
 		}
 	}
 }

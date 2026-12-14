@@ -615,7 +615,7 @@ func TestBreadcrumbsBelowDirectoryHeading(t *testing.T) {
 	subBody := request(h, "/_/public%20space/", "").Body.String()
 	headingIdx := strings.Index(subBody, `class="directory-heading"`)
 	breadcrumbsIdx := strings.Index(subBody, `class="breadcrumbs"`)
-	directoryIdx := strings.Index(subBody, `class="directory"`)
+	directoryIdx := strings.Index(subBody, `class="directory fixed-rows"`)
 	if headingIdx < 0 || breadcrumbsIdx < 0 || directoryIdx < 0 || !(headingIdx < breadcrumbsIdx && breadcrumbsIdx < directoryIdx) {
 		t.Errorf("Expected directory-heading < breadcrumbs < directory, got indices (%d, %d, %d)", headingIdx, breadcrumbsIdx, directoryIdx)
 	}
@@ -815,6 +815,38 @@ func TestUIBreadcrumbRootModes(t *testing.T) {
 		body := request(h, "/_/public%20space/", "").Body.String()
 		if !strings.Contains(body, tc.wantCrumb) {
 			t.Errorf("%s: expected breadcrumb %q in:\n%s", tc.name, tc.wantCrumb, body)
+		}
+	}
+}
+
+func TestUIFixedRowHeight(t *testing.T) {
+	d := fixture()
+
+	defaultHandler := New(d, "Drivebrowser", nil, nil, true, Footer{})
+	defaultBody := request(defaultHandler, "/_/", "").Body.String()
+	for _, want := range []string{
+		`<div class="directory fixed-rows">`,
+		`title="public space"`,
+		`<span class="item-name" data-name>public space</span>`,
+	} {
+		if !strings.Contains(defaultBody, want) {
+			t.Errorf("Default fixed-rows HTML missing %q:\n%s", want, defaultBody)
+		}
+	}
+
+	disabledHandler := New(d, "Drivebrowser", nil, nil, true, Footer{}).WithUI(UI{FixedRowHeight: false})
+	disabledBody := request(disabledHandler, "/_/", "").Body.String()
+	if strings.Contains(disabledBody, "fixed-rows") || !strings.Contains(disabledBody, `<div class="directory">`) {
+		t.Errorf("Expected fixed-rows to be omitted when FixedRowHeight is false:\n%s", disabledBody)
+	}
+	if !strings.Contains(disabledBody, `title="public space"`) {
+		t.Errorf("Expected title attribute to remain present:\n%s", disabledBody)
+	}
+
+	css := request(defaultHandler, "/assets/style.css", "").Body.String()
+	for _, want := range []string{".directory.fixed-rows", "table-layout: fixed", "text-overflow: ellipsis"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("CSS missing %q", want)
 		}
 	}
 }
