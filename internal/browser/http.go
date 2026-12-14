@@ -31,12 +31,13 @@ var assets embed.FS
 var pages = template.Must(template.New("pages").ParseFS(assets, "assets/*.html"))
 
 var (
-	stylesheet = readAsset("style.css")
-	searchJS   = readAsset("search.js")
-	sortJS     = readAsset("sort.js")
-	checksumJS = readAsset("checksum.js")
-	faviconSVG = readAsset("favicon.svg")
-	schema     = readAsset("fs-content.schema.json")
+	stylesheet       = readAsset("style.css")
+	searchJS         = readAsset("search.js")
+	sortJS           = readAsset("sort.js")
+	checksumJS       = readAsset("checksum.js")
+	downloadDomainJS = readAsset("download-domain.js")
+	faviconSVG       = readAsset("favicon.svg")
+	schema           = readAsset("fs-content.schema.json")
 )
 
 func readAsset(name string) []byte {
@@ -98,8 +99,9 @@ type Handler struct {
 	officeExport bool
 	footer       Footer
 	ui           UI
-	publicDir    string
-	strictCSP    bool
+	publicDir       string
+	strictCSP       bool
+	downloadDomains []string
 }
 
 func New(drive Drive, siteName string, mask, disallow []string, officeExport bool, footer Footer) *Handler {
@@ -145,6 +147,11 @@ func (h *Handler) WithStrictCSP(strict bool) *Handler {
 	return h
 }
 
+func (h *Handler) WithDownloadDomains(domains []string) *Handler {
+	h.downloadDomains = normalizeConfiguredDomains(domains)
+	return h
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	csp := strictCSP
@@ -178,6 +185,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/assets/checksum.js":
 		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", checksumJS)
 		return
+	case "/assets/download-domain.js":
+		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", downloadDomainJS)
+		return
 	case "/assets/favicon.svg":
 		writeBytes(w, r, http.StatusOK, "image/svg+xml; charset=utf-8", faviconSVG)
 		return
@@ -208,7 +218,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	folder := kind.kind == "folder"
 	if folder {
-		w.Header().Set("Vary", "Accept, Forwarded, X-Forwarded-Proto")
+		w.Header().Set("Vary", "Accept")
 	}
 	if folder != strings.HasSuffix(path, "/") {
 		redirect(w, r, browseURL(names, folder))
@@ -241,15 +251,16 @@ type breadcrumb struct {
 }
 
 type directoryPage struct {
-	SiteName       string
-	Title          string
-	PageTitle      string
-	Breadcrumbs    []breadcrumb
-	Entries        []entry
-	Checksums      []checksumBlock
-	Footer         Footer
-	FixedRowHeight bool
-	ui             UI
+	SiteName        string
+	Title           string
+	PageTitle       string
+	Breadcrumbs     []breadcrumb
+	Entries         []entry
+	Checksums       []checksumBlock
+	DownloadDomains []downloadDomainOption
+	Footer          Footer
+	FixedRowHeight  bool
+	ui              UI
 }
 
 func formatPageTitle(title, siteName, separator string) string {
@@ -327,10 +338,22 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 		pageTitle = formatPageTitle(heading, h.siteName, h.ui.TitleSeparator)
 	}
 
+	downloadDomains, downloadPrefix := resolveDownloadDomains(h.downloadDomains, r, origin)
+	if downloadPrefix != "" {
+		for i := range entries {
+			if entries[i].Type != "folder" {
+				entries[i].DownloadHref = downloadPrefix + entries[i].Href
+			}
+		}
+	}
+	if len(downloadDomains) > 0 {
+		w.Header().Set("Vary", "Accept, Cookie")
+	}
+
 	sortDefault(entries)
 	checksums := h.loadChecksums(r.Context(), entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, checksums, h.footer, h.ui.FixedRowHeight, h.ui}
+	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, checksums, downloadDomains, h.footer, h.ui.FixedRowHeight, h.ui}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
 		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")

@@ -9,6 +9,7 @@
   <script src="/assets/search.js" defer></script>
   <script src="/assets/sort.js" defer></script>
   {{if .Checksums}}<script src="/assets/checksum.js" defer></script>{{end}}
+  {{if .DownloadDomains}}<script src="/assets/download-domain.js" defer></script>{{end}}
 </head>
 <body>
   {{if .Entries}}{{template "icons"}}{{end}}
@@ -33,6 +34,16 @@
         <input type="search" placeholder="Search this folder" autocomplete="off">
       </label>
       {{end}}
+      {{if .DownloadDomains}}
+      <label class="download-domain" data-download-domain hidden>
+        <span class="download-domain-label">Download server</span>
+        <select aria-label="Download server">
+          {{range .DownloadDomains}}
+          <option value="{{.Value}}" data-prefix="{{.Prefix}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+          {{end}}
+        </select>
+      </label>
+      {{end}}
     </div>
     {{if .Entries}}
     <div class="directory{{if .FixedRowHeight}} fixed-rows{{end}}">
@@ -47,7 +58,7 @@
           {{range .Entries}}
           <tr data-entry data-type="{{.Type}}" data-name="{{.Name}}" data-size="{{.SizeAttr}}">
             <td>
-              <a class="item" href="{{.Href}}" title="{{.Name}}">
+              <a class="item" href="{{.DownloadHref}}"{{if ne .Type "folder"}} data-href="{{.Href}}"{{end}} title="{{.Name}}">
                 <svg class="item-icon {{.Type}} icon-{{.Icon}}" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-{{.Icon}}"></use></svg>
                 {{if eq .Type "folder"}}<span class="visually-hidden">Folder:</span>{{end}}
                 <span class="item-name" data-name>{{.Name}}</span>
@@ -68,7 +79,7 @@
       {{range .Checksums}}
       <article class="checksum-card" data-checksum>
         <header class="checksum-header">
-          <a class="checksum-title" href="{{.Href}}">
+          <a class="checksum-title" href="{{.DownloadHref}}" data-href="{{.Href}}">
             <svg class="item-icon icon-checksum" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-checksum"></use></svg>
             <span>{{.Name}}</span>
           </a>

@@ -93,9 +93,10 @@ type entry struct {
 	Path       string `json:"path"`
 	URL        string `json:"url"`
 
-	Href string `json:"-"`
-	Icon string `json:"-"`
-	id   string
+	Href         string `json:"-"`
+	DownloadHref string `json:"-"`
+	Icon         string `json:"-"`
+	id           string
 }
 
 var extensionIcons = map[string]string{
@@ -291,7 +292,7 @@ func (h *Handler) entries(ctx context.Context, parentID string, names []string, 
 		if size != nil && *size < 0 {
 			size = nil
 		}
-		entries = append(entries, entry{kind, item.Name, size, item.ModifiedTime.Unix(), "/" + path, origin + href, href, iconForEntry(kind, item.Name), item.ID})
+		entries = append(entries, entry{kind, item.Name, size, item.ModifiedTime.Unix(), "/" + path, origin + href, href, href, iconForEntry(kind, item.Name), item.ID})
 	}
 	return entries, nil
 }

@@ -81,7 +81,8 @@ func run(ctx context.Context, args []string) error {
 				FixedRowHeight:     cfg.UI.FilelistHeightFixed,
 			}).
 			WithPublicDir(cfg.Server.PublicDirectory).
-			WithStrictCSP(cfg.Server.StrictCSP),
+			WithStrictCSP(cfg.Server.StrictCSP).
+			WithDownloadDomains(cfg.Server.DownloadDomains),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

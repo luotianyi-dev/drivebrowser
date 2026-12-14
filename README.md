@@ -54,11 +54,13 @@ site_name = "drivebrowser"
 | `listen` | `DRIVEBROWSER_LISTEN` | `--listen` | `127.0.0.1:6742` | HTTP 监听地址 |
 | `public_directory` | `DRIVEBROWSER_PUBLIC_DIRECTORY` | `--public-directory` | 空 | 公共静态文件目录（运行时读取，支持托管任意公共文件并覆盖内置 `robots.txt`、`favicon.svg`；不存在时回退至内置默认值） |
 | `strict_csp` | `DRIVEBROWSER_STRICT_CSP` | `--strict-csp` | `true` | 是否启用严格的 `Content-Security-Policy`（设为 `false` 可放宽限制以允许页脚中的自定义内联/外链脚本执行） |
+| `download_domains` | `DRIVEBROWSER_DOWNLOAD_DOMAINS` | `--download-domain` | 空 | 允许在目录页下拉框中选择的文件下载域名白名单（每项支持 `host[:port]` 或 `http(s)://host[:port]`，省略协议时跟随当前页面协议） |
 
 注：
 - 内置路由（`/_/`、`/assets/`、`/schema/`、`/healthz`、`/readyz`）优先级高于 `public_directory` 中的公共静态文件，无法被外部文件覆盖。
 - 在 TOML 中填写 `public_directory` 相对路径时，相对于配置文件所在目录解析。
 - 命令行关闭 `strict_csp` 需使用 `--strict-csp=false`。
+- `--download-domain` 可重复传入多个参数，传入空值可清空；`DRIVEBROWSER_DOWNLOAD_DOMAINS` 使用逗号分隔（例如 `dl1.example.com,https://dl2.example.com`）。切换下载域名仅改写文件下载链接并保存在 Cookie 中，不影响目录浏览域名。
 
 #### `[google]`
 

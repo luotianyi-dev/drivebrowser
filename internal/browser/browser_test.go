@@ -195,7 +195,7 @@ func TestDirectoryJSONAndSchema(t *testing.T) {
 	schemaURL := origin + schemaPath
 	if w.Code != 200 || w.Header().Get("Content-Type") != listingType ||
 		w.Header().Get("Link") != "<"+schemaURL+`>; rel="describedby"` ||
-		w.Header().Get("Vary") != "Accept, Forwarded, X-Forwarded-Proto" {
+		w.Header().Get("Vary") != "Accept" {
 		t.Fatalf("Unexpected JSON response: %d, %v", w.Code, w.Header())
 	}
 	var response map[string]json.RawMessage
@@ -271,7 +271,7 @@ func TestAcceptPreferences(t *testing.T) {
 		}
 	}
 	w := request(New(fixture(), "Drivebrowser", nil, nil, true, Footer{}), "/_/", "image/png")
-	if w.Code != 406 || w.Header().Get("Vary") != "Accept, Forwarded, X-Forwarded-Proto" {
+	if w.Code != 406 || w.Header().Get("Vary") != "Accept" {
 		t.Errorf("Unacceptable representation returned %d, %v", w.Code, w.Header())
 	}
 }
@@ -1167,6 +1167,93 @@ func TestChecksumDisplayFilteringAndLimits(t *testing.T) {
 	}
 	if w := request(h, "/assets/checksum.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
 		t.Fatalf("/assets/checksum.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+func TestDownloadDomainSelector(t *testing.T) {
+	h := New(fixture(), "Drivebrowser", nil, nil, true, Footer{}).
+		WithDownloadDomains([]string{"dl1.example.test", "https://dl2.example.test:8443", "dl1.example.test"})
+
+	// Default visit inserts current host first and selects it; links stay relative.
+	r := httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Vary") != "Accept, Cookie" {
+		t.Fatalf("Unexpected response: %d, Vary=%q", w.Code, w.Header().Get("Vary"))
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`<script src="/assets/download-domain.js" defer></script>`,
+		`<option value="browse.example.test" data-prefix="" selected>browse.example.test</option>`,
+		`<option value="dl1.example.test" data-prefix="//dl1.example.test">dl1.example.test</option>`,
+		`<option value="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443">https://dl2.example.test:8443</option>`,
+		`<a class="item" href="/_/zero" data-href="/_/zero" title="zero">`,
+		`<a class="item" href="/_/public%20space/" title="public space">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Directory HTML missing %s", want)
+		}
+	}
+
+	// Cookie selects protocol-relative domain; only file links are rewritten.
+	r = httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	r.AddCookie(&http.Cookie{Name: downloadDomainCookie, Value: "dl1.example.test"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	for _, want := range []string{
+		`<option value="dl1.example.test" data-prefix="//dl1.example.test" selected>dl1.example.test</option>`,
+		`<a class="item" href="//dl1.example.test/_/zero" data-href="/_/zero" title="zero">`,
+		`<a class="item" href="/_/public%20space/" title="public space">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Cookie-selected HTML missing %s", want)
+		}
+	}
+
+	// Cookie selects explicit-scheme domain (URL-encoded).
+	r = httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	r.AddCookie(&http.Cookie{Name: downloadDomainCookie, Value: "https%3A%2F%2Fdl2.example.test%3A8443"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if !strings.Contains(body, `<option value="https://dl2.example.test:8443" data-prefix="https://dl2.example.test:8443" selected>`) ||
+		!strings.Contains(body, `<a class="item" href="https://dl2.example.test:8443/_/zero" data-href="/_/zero" title="zero">`) {
+		t.Fatalf("Explicit-scheme cookie selection failed: %s", body)
+	}
+
+	// Disallowed cookie value falls back to current host.
+	r = httptest.NewRequest(http.MethodGet, "https://browse.example.test/_/", nil)
+	r.AddCookie(&http.Cookie{Name: downloadDomainCookie, Value: "evil.example.test"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if !strings.Contains(body, `<option value="browse.example.test" data-prefix="" selected>`) ||
+		!strings.Contains(body, `<a class="item" href="/_/zero" data-href="/_/zero" title="zero">`) {
+		t.Fatalf("Invalid cookie should fall back to current host")
+	}
+
+	// Visiting via an already-configured domain keeps configured order without duplicating.
+	r = httptest.NewRequest(http.MethodGet, "https://dl1.example.test/_/", nil)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body = w.Body.String()
+	if strings.Count(body, `value="dl1.example.test"`) != 1 ||
+		!strings.Contains(body, `<option value="dl1.example.test" data-prefix="" selected>dl1.example.test</option>`) {
+		t.Fatalf("Configured current host was duplicated or not selected")
+	}
+
+	// Single configured domain matching current host hides selector completely.
+	single := New(fixture(), "Drivebrowser", nil, nil, true, Footer{}).WithDownloadDomains([]string{"dl1.example.test"})
+	r = httptest.NewRequest(http.MethodGet, "https://dl1.example.test/_/", nil)
+	w = httptest.NewRecorder()
+	single.ServeHTTP(w, r)
+	if strings.Contains(w.Body.String(), "data-download-domain") || strings.Contains(w.Body.String(), "/assets/download-domain.js") {
+		t.Fatalf("Single effective domain should not render selector")
+	}
+
+	if w := request(h, "/assets/download-domain.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("/assets/download-domain.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }
 

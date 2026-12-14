@@ -330,3 +330,66 @@ footer_custom_html_file = "partials/footer.html"
 		t.Fatal("Expected error for missing footer_custom_html_file")
 	}
 }
+
+func TestDownloadDomainsConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "drivebrowser.toml")
+	content := `
+[server]
+download_domains = ["CDN1.example.com", "https://cdn2.example.com:8443", "cdn1.example.com"]
+
+[google]
+service_account_file = "sa.json"
+root_folder_id = "root"
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+
+	cfg, err := load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTOML := []string{"cdn1.example.com", "https://cdn2.example.com:8443"}
+	if !slices.Equal(cfg.Server.DownloadDomains, wantTOML) {
+		t.Fatalf("TOML DownloadDomains = %v, want %v", cfg.Server.DownloadDomains, wantTOML)
+	}
+
+	env["DRIVEBROWSER_DOWNLOAD_DOMAINS"] = "mirror1.test, http://mirror2.test:8080, MIRROR1.test"
+	cfg, err = load([]string{"--config", path}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEnv := []string{"mirror1.test", "http://mirror2.test:8080"}
+	if !slices.Equal(cfg.Server.DownloadDomains, wantEnv) {
+		t.Fatalf("Env DownloadDomains = %v, want %v", cfg.Server.DownloadDomains, wantEnv)
+	}
+
+	cfg, err = load([]string{"--config", path, "--download-domain", "cli1.test", "--download-domain", "https://cli2.test"}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCLI := []string{"cli1.test", "https://cli2.test"}
+	if !slices.Equal(cfg.Server.DownloadDomains, wantCLI) {
+		t.Fatalf("CLI DownloadDomains = %v, want %v", cfg.Server.DownloadDomains, wantCLI)
+	}
+
+	// Empty CLI flag clears configured domains.
+	cfg, err = load([]string{"--config", path, "--download-domain", ""}, io.Discard, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Server.DownloadDomains) != 0 {
+		t.Fatalf("Cleared DownloadDomains = %v, want empty", cfg.Server.DownloadDomains)
+	}
+
+	// Invalid env and domain values fail validation.
+	for _, invalid := range []string{"a.test,,b.test", "ftp://bad.test", "bad.test/path", "user@bad.test"} {
+		env["DRIVEBROWSER_DOWNLOAD_DOMAINS"] = invalid
+		if _, err := load([]string{"--config", path}, io.Discard, lookup); err == nil {
+			t.Errorf("Expected error for DRIVEBROWSER_DOWNLOAD_DOMAINS=%q", invalid)
+		}
+	}
+}
