@@ -89,8 +89,6 @@ type messages struct {
 	Copied              string            `json:"copied"`
 	CopyFailed          string            `json:"copy_failed"`
 	BackToRoot          string            `json:"back_to_root"`
-	FooterCommit        string            `json:"footer_commit"`
-	FooterBuilt         string            `json:"footer_built"`
 	HTTPStatus          map[string]string `json:"http_status"`
 	Errors              errorMessages     `json:"errors"`
 }

@@ -83,16 +83,37 @@ a { color: var(--accent); text-underline-offset: .2em; }
 }
 
 .lang-switcher {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.lang-trigger {
   display: inline-flex;
   align-items: center;
   gap: .4rem;
-  flex: 0 0 auto;
-  color: var(--muted);
+  min-height: 2.1rem;
+  padding: .3rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: .875rem;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 }
 
-.lang-icon {
-  width: 1.1rem;
-  height: 1.1rem;
+.lang-trigger:hover,
+.lang-trigger:focus-visible,
+.lang-trigger[aria-expanded="true"] {
+  background: var(--surface-alt);
+  border-color: var(--input-border);
+}
+
+.lang-icon,
+.lang-chevron,
+.lang-check {
   flex: 0 0 auto;
   fill: none;
   stroke: currentColor;
@@ -101,16 +122,70 @@ a { color: var(--accent); text-underline-offset: .2em; }
   stroke-linejoin: round;
 }
 
-.lang-switcher select {
-  min-height: 2rem;
-  padding: .2rem .5rem;
-  border: 1px solid var(--input-border);
-  border-radius: .45rem;
+.lang-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+  color: var(--muted);
+}
+
+.lang-chevron {
+  width: .95rem;
+  height: .95rem;
+  color: var(--muted);
+  transition: transform .15s ease;
+}
+
+.lang-trigger[aria-expanded="true"] .lang-chevron {
+  transform: rotate(180deg);
+}
+
+.lang-menu {
+  position: absolute;
+  top: calc(100% + .4rem);
+  right: 0;
+  z-index: 20;
+  min-width: 8.5rem;
+  margin: 0;
+  padding: .3rem;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
   background: var(--surface);
+  box-shadow: 0 10px 25px -5px rgb(0 0 0 / .14), 0 4px 10px -6px rgb(0 0 0 / .1);
+}
+
+.lang-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  width: 100%;
+  padding: .45rem .65rem;
+  border: 0;
+  border-radius: .4rem;
+  background: transparent;
   color: var(--fg);
   font: inherit;
   font-size: .875rem;
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.lang-option:hover,
+.lang-option:focus-visible {
+  background: var(--row-hover);
+  outline-offset: -2px;
+}
+
+.lang-option[aria-selected="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.lang-check {
+  width: .95rem;
+  height: .95rem;
 }
 
 .brand {

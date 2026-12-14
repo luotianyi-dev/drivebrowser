@@ -15,8 +15,6 @@
   "copied": "Copied",
   "copy_failed": "Copy failed",
   "back_to_root": "Back to root",
-  "footer_commit": "commit",
-  "footer_built": "built",
   "http_status": {
     "400": "Bad Request",
     "404": "Not Found",

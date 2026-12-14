@@ -5,7 +5,7 @@
   "search_placeholder": "搜尋目前目錄",
   "download_server_label": "下載伺服器",
   "folder_contents_label": "目錄內容",
-  "column_name": "名稱",
+  "column_name": "檔案名稱",
   "column_size": "大小",
   "folder_prefix": "資料夾：",
   "no_search_results": "沒有符合搜尋條件的項目。",
@@ -15,8 +15,6 @@
   "copied": "已複製",
   "copy_failed": "複製失敗",
   "back_to_root": "返回根目錄",
-  "footer_commit": "提交",
-  "footer_built": "建置於",
   "http_status": {
     "400": "錯誤的要求",
     "404": "找不到",

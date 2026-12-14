@@ -552,7 +552,7 @@ func TestFooterVersionAndDebugInfo(t *testing.T) {
 		if strings.Contains(body, "drivebrowser ") {
 			t.Errorf("Unexpected drivebrowser prefix in footer on %s: %s", path, body)
 		}
-		for _, want := range []string{"<span>v1.2.3</span>", "提交 1717ad4", "构建于 2026-12-08T12:00:00Z", "go1.26.5"} {
+		for _, want := range []string{"<span>v1.2.3</span>", "commit 1717ad4", "built 2026-12-08T12:00:00Z", "go1.26.5"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("Expected %q in footer on %s: %s", want, path, body)
 			}
@@ -573,10 +573,10 @@ func TestFooterVersionAndDebugInfo(t *testing.T) {
 			if !strings.Contains(body, "<span>"+branchVer+"</span>") {
 				t.Errorf("Expected branch version %q in footer on %s: %s", branchVer, path, body)
 			}
-			if strings.Contains(body, "提交 ") {
+			if strings.Contains(body, "commit ") {
 				t.Errorf("Unexpected commit in branch footer on %s: %s", path, body)
 			}
-			for _, want := range []string{"构建于 2026-12-08T12:00:00Z", "go1.26.5"} {
+			for _, want := range []string{"built 2026-12-08T12:00:00Z", "go1.26.5"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("Expected %q in branch footer on %s: %s", want, path, body)
 				}
@@ -1289,7 +1289,8 @@ func TestI18nNegotiationAndRendering(t *testing.T) {
 		`<html lang="zh-Hans">`,
 		`<a class="brand" href="/_/">默认站点</a>`,
 		`<a href="/_/">首页</a>`,
-		`<option value="zh-Hans" selected>简体中文</option>`,
+		`data-sort="name">文件名</button>`,
+		`data-lang-option="zh-Hans" aria-selected="true"`,
 		`<script src="/assets/lang.js" defer></script>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -1308,7 +1309,8 @@ func TestI18nNegotiationAndRendering(t *testing.T) {
 		`<a class="brand" href="/_/">繁體雲端硬碟</a>`,
 		`<a href="/_/">首頁</a>`,
 		`placeholder="搜尋目前目錄"`,
-		`<option value="zh-Hant" selected>繁體中文</option>`,
+		`data-sort="name">檔案名稱</button>`,
+		`data-lang-option="zh-Hant" aria-selected="true"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("zh-Hant HTML missing %s", want)
@@ -1328,7 +1330,7 @@ func TestI18nNegotiationAndRendering(t *testing.T) {
 		`<h1>Not Found</h1>`,
 		`<p>The requested item could not be found.</p>`,
 		`<a class="back-link" href="/_/">Back to root</a>`,
-		`<option value="en" selected>English</option>`,
+		`data-lang-option="en" aria-selected="true"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("English error HTML missing %s", want)

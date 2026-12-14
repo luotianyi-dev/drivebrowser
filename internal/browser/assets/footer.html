@@ -8,8 +8,8 @@
       <div class="footer-meta">
         <span>{{.Footer.Version}}</span>
         {{if .Footer.ShowDebug}}
-          {{if and .Footer.ShowCommit .Footer.Commit}}<span>{{.T.FooterCommit}} {{.Footer.Commit}}</span>{{end}}
-          {{if .Footer.BuildTime}}<span>{{.T.FooterBuilt}} {{.Footer.BuildTime}}</span>{{end}}
+          {{if and .Footer.ShowCommit .Footer.Commit}}<span>commit {{.Footer.Commit}}</span>{{end}}
+          {{if .Footer.BuildTime}}<span>built {{.Footer.BuildTime}}</span>{{end}}
           {{if .Footer.GoVersion}}<span>{{.Footer.GoVersion}}</span>{{end}}
         {{end}}
       </div>
