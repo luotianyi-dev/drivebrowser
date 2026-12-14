@@ -225,14 +225,20 @@ main {
 
 .breadcrumbs li {
   min-width: 0;
+}
+
+.breadcrumbs a,
+.breadcrumbs span {
   overflow-wrap: anywhere;
   word-break: break-all;
 }
 
-.breadcrumbs li + li::before {
-  content: "/" / "";
-  margin-right: .65rem;
+.breadcrumbs li:not(:last-child)::after {
+  content: "\00a0/" / "";
+  margin-left: .4rem;
   color: var(--separator);
+  white-space: nowrap;
+  word-break: keep-all;
 }
 
 .directory-heading {
