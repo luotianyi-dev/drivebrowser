@@ -286,6 +286,7 @@ main {
   justify-content: flex-end;
   gap: .5rem;
   width: 100%;
+  min-width: 0;
   font-size: .875rem;
   color: var(--muted);
 }
@@ -360,8 +361,9 @@ main {
   top: calc(100% + .4rem);
   right: 0;
   z-index: 20;
+  width: max-content;
   min-width: 100%;
-  max-width: min(24rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
   margin: 0;
   padding: .3rem;
   list-style: none;
@@ -401,7 +403,9 @@ main {
 
 .dropdown-option-label {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dropdown-check {
@@ -655,7 +659,7 @@ tr:hover td, tr:focus-within td { background: var(--row-hover); }
   .download-domain-label { display: none; }
   .download-domain .dropdown-control,
   .download-domain .dropdown-trigger { width: 100%; }
-  .download-domain .dropdown-menu { left: 0; right: 0; max-width: none; }
+  .download-domain .dropdown-menu { left: 0; right: 0; width: auto; max-width: none; }
   .search input { min-height: 2.15rem; padding: .35rem .6rem; font-size: .875rem; }
   .directory.fixed-rows th:last-child, .directory.fixed-rows td:last-child { width: 6.75rem; }
   .footer-meta { flex-direction: column; gap: .2rem; }
