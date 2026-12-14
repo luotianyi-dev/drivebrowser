@@ -411,6 +411,11 @@ main {
 .dropdown-check {
   width: .95rem;
   height: .95rem;
+  visibility: hidden;
+}
+
+.dropdown-option[aria-selected="true"] .dropdown-check {
+  visibility: visible;
 }
 
 h1 {

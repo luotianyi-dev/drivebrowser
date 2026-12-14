@@ -43,10 +43,6 @@
     for (const option of options) {
       const isSelected = option === selected;
       option.setAttribute('aria-selected', isSelected ? 'true' : 'false');
-      const check = option.querySelector('.dropdown-check');
-      if (check) {
-        check.hidden = !isSelected;
-      }
     }
 
     for (const link of fileLinks) {
