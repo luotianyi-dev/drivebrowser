@@ -658,4 +658,6 @@ tr:hover td, tr:focus-within td { background: var(--row-hover); }
   .download-domain .dropdown-menu { left: 0; right: 0; max-width: none; }
   .search input { min-height: 2.15rem; padding: .35rem .6rem; font-size: .875rem; }
   .directory.fixed-rows th:last-child, .directory.fixed-rows td:last-child { width: 6.75rem; }
+  .footer-meta { flex-direction: column; gap: .2rem; }
+  .footer-meta > span + span::before { content: none; }
 }
