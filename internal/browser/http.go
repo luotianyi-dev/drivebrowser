@@ -34,6 +34,7 @@ var (
 	stylesheet = readAsset("style.css")
 	searchJS   = readAsset("search.js")
 	sortJS     = readAsset("sort.js")
+	checksumJS = readAsset("checksum.js")
 	faviconSVG = readAsset("favicon.svg")
 	schema     = readAsset("fs-content.schema.json")
 )
@@ -169,6 +170,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/assets/sort.js":
 		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", sortJS)
 		return
+	case "/assets/checksum.js":
+		writeBytes(w, r, http.StatusOK, "text/javascript; charset=utf-8", checksumJS)
+		return
 	case "/assets/favicon.svg":
 		writeBytes(w, r, http.StatusOK, "image/svg+xml; charset=utf-8", faviconSVG)
 		return
@@ -237,6 +241,7 @@ type directoryPage struct {
 	PageTitle      string
 	Breadcrumbs    []breadcrumb
 	Entries        []entry
+	Checksums      []checksumBlock
 	Footer         Footer
 	FixedRowHeight bool
 	ui             UI
@@ -318,8 +323,9 @@ func (h *Handler) serveDirectory(w http.ResponseWriter, r *http.Request, item gd
 	}
 
 	sortDefault(entries)
+	checksums := h.loadChecksums(r.Context(), entries)
 	var body bytes.Buffer
-	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, h.footer, h.ui.FixedRowHeight, h.ui}
+	page := directoryPage{h.siteName, heading, pageTitle, breadcrumbs, entries, checksums, h.footer, h.ui.FixedRowHeight, h.ui}
 	if err := pages.ExecuteTemplate(&body, "directory.html", page); err != nil {
 		slog.Error("Could not render the directory template")
 		h.writeError(w, r, http.StatusInternalServerError, "The directory page could not be rendered.")

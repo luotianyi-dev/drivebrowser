@@ -1054,6 +1054,123 @@ func TestPublicStaticFilesAndFallback(t *testing.T) {
 	}
 }
 
+func TestChecksumMatchingAndIcon(t *testing.T) {
+	shouldMatch := []string{
+		"SHA1SUM", "SHA1SUMS", "SHA256SUM", "SHA256SUMS", "SHA512SUM", "SHA512SUMS",
+		"release.tar.gz.sha1", "release.sha1sum", "release.sha1sums",
+		"release.sha256", "release.sha256sum", "release.sha256sums",
+		"release.sha512", "release.sha512sum", "release.sha512sums",
+		"sha1.txt", "sha1sum.txt", "sha1sums.txt",
+		"sha256.txt", "sha256sum.txt", "sha256sums.txt",
+		"sha512.txt", "sha512sum.txt", "sha512sums.txt",
+		"SHA1.txt", "SHA1SUM.txt", "SHA1SUMS.txt",
+		"SHA256.txt", "SHA256SUM.txt", "SHA256SUMS.txt",
+		"SHA512.txt", "SHA512SUM.txt", "SHA512SUMS.txt",
+	}
+	for _, name := range shouldMatch {
+		if !isChecksumFilename(name) {
+			t.Errorf("isChecksumFilename(%q) = false, want true", name)
+		}
+		if got := iconForEntry("file", name); got != "checksum" {
+			t.Errorf("iconForEntry(file, %q) = %q, want checksum", name, got)
+		}
+	}
+
+	shouldNotMatch := []string{
+		"sha256sum", "sha256sums", "Sha256sums", "SHA256SUMS.TXT", "sha256SUM.txt",
+		"SHA256.TXT", "release.SHA256", "release.SHA256SUM", ".sha256",
+		"SHA256", "MD5SUMS", "SHA384SUMS", "readme.txt", "release.sha256.txt",
+	}
+	for _, name := range shouldNotMatch {
+		if isChecksumFilename(name) {
+			t.Errorf("isChecksumFilename(%q) = true, want false", name)
+		}
+	}
+	if got := iconForEntry("folder", "SHA256SUMS"); got != "folder" {
+		t.Errorf("Folder named SHA256SUMS got icon %q, want folder", got)
+	}
+	if got := iconForEntry("google-docs", "SHA256SUMS"); got != "doc" {
+		t.Errorf("Google Doc named SHA256SUMS got icon %q, want doc", got)
+	}
+}
+
+func TestChecksumDisplayFilteringAndLimits(t *testing.T) {
+	oversizedMeta := object("big-meta", "SHA512SUMS", "text/plain")
+	oversizedMeta.Size = new(int64(maxChecksumFileBytes + 1))
+
+	d := &fakeDrive{
+		children: map[string][]gdrive.Item{
+			"root": {
+				object("ok-sha", "SHA256SUMS", "text/plain"),
+				object("masked-sha", "masked.sha256", "text/plain"),
+				object("disallowed-sha", "disallowed.sha256", "text/plain"),
+				oversizedMeta,
+				object("big-stream", "stream.sha256", "text/plain"),
+				object("normal", "archive.tar.gz", "application/gzip"),
+			},
+		},
+	}
+
+	var downloaded []string
+	d.transfer = func(_ context.Context, id, _ string) (*http.Response, error) {
+		downloaded = append(downloaded, id)
+		switch id {
+		case "ok-sha":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("deadbeef  <archive.tar.gz>\n")),
+			}, nil
+		case "big-stream":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(strings.Repeat("a", maxChecksumFileBytes+10))),
+			}, nil
+		default:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("should not be shown")),
+			}, nil
+		}
+	}
+
+	h := New(d, "Drivebrowser", []string{"masked.sha256"}, []string{"disallowed.sha256"}, true, Footer{})
+
+	// JSON listing must not download checksum files.
+	if w := request(h, "/_/", listingType); w.Code != http.StatusOK {
+		t.Fatalf("JSON listing failed: HTTP %d", w.Code)
+	}
+	if len(downloaded) != 0 {
+		t.Fatalf("JSON listing unexpectedly downloaded files: %v", downloaded)
+	}
+
+	// HTML listing loads only allowed, visible, within-limit checksum files.
+	w := request(h, "/_/", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("HTML listing failed: HTTP %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		`<symbol id="icon-checksum"`,
+		`<use href="#icon-checksum"></use>`,
+		`<script src="/assets/checksum.js" defer></script>`,
+		`<pre class="checksum-code"><code data-checksum-content>deadbeef  &lt;archive.tar.gz&gt;</code></pre>`,
+		`data-copy-checksum`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Directory HTML missing %s", want)
+		}
+	}
+	if strings.Contains(body, "should not be shown") || strings.Contains(body, "masked.sha256") || strings.Contains(body, "disallowed.sha256") {
+		t.Error("Masked or disallowed checksum file was exposed")
+	}
+	if slices.Contains(downloaded, "masked-sha") || slices.Contains(downloaded, "disallowed-sha") || slices.Contains(downloaded, "big-meta") {
+		t.Errorf("Unexpected downloads for filtered or oversized-metadata files: %v", downloaded)
+	}
+	if w := request(h, "/assets/checksum.js", ""); w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/javascript") {
+		t.Fatalf("/assets/checksum.js failed: HTTP %d, %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
 type streamBody struct {
 	remaining   int
 	largestRead int

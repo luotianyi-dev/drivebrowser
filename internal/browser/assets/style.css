@@ -22,6 +22,7 @@
   --icon-video: #a63a50;
   --icon-audio: #0f768a;
   --icon-archive: #8a6116;
+  --icon-checksum: #0d7a5f;
   color: var(--fg);
   background: var(--bg);
 }
@@ -49,6 +50,7 @@
     --icon-video: #f07a93;
     --icon-audio: #4cc2d6;
     --icon-archive: #d9a441;
+    --icon-checksum: #4fd1a5;
   }
 }
 
@@ -251,6 +253,71 @@ tr:hover td, tr:focus-within td { background: var(--row-hover); }
 .item-icon.icon-video { color: var(--icon-video); }
 .item-icon.icon-audio { color: var(--icon-audio); }
 .item-icon.icon-archive { color: var(--icon-archive); }
+.item-icon.icon-checksum { color: var(--icon-checksum); }
+
+.checksums {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.checksum-card {
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.checksum-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .65rem clamp(.75rem, 3vw, 1.5rem);
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+}
+
+.checksum-title {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  min-width: 0;
+  color: inherit;
+  font-size: .875rem;
+  font-weight: 650;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.checksum-title:hover, .checksum-title:focus-visible { text-decoration: underline; }
+
+.copy-button {
+  flex: 0 0 auto;
+  padding: .25rem .65rem;
+  border: 1px solid var(--input-border);
+  border-radius: .4rem;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+
+.copy-button:hover, .copy-button:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.checksum-code {
+  margin: 0;
+  padding: .9rem clamp(.75rem, 3vw, 1.5rem);
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: .8125rem;
+  line-height: 1.55;
+}
 
 .empty { margin: 0; padding: 2rem 1rem; text-align: center; color: var(--muted); }
 .error-page { color: var(--muted); }
