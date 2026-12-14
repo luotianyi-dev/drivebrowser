@@ -1,4 +1,4 @@
-name: CI
+name: Pull request check
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -28,15 +28,6 @@ jobs:
         run: |
           go vet ./...
           go test ./...
-
-  docker-verify:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
 
       - name: Compute build metadata
         id: buildinfo
