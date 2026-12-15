@@ -3,6 +3,8 @@ package browser
 import (
 	"bytes"
 	"embed"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +24,7 @@ import (
 
 const (
 	schemaPath             = "/schema/fs-content"
-	missingLengthWaitLimit = 60 * time.Second
+	metadataWaitLimit      = 2 * time.Second
 	jsonNegotiationMessage = "Media type application/json is not supported. Use Accept: " + listingType + " for JSON directory listings."
 
 	strictCSP        = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -435,13 +437,6 @@ func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, target r
 	item := target.item
 	kind := target.kind
 	cd, hasCache := h.drive.(cachedDrive)
-	if hasCache {
-		if blocked, retryAfter := cd.CheckFileDownloadBlock(r.Context(), item.ID); blocked {
-			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-			h.writeError(w, r, http.StatusServiceUnavailable, func(m messages) string { return m.Errors.DownloadUnavailable })
-			return
-		}
-	}
 
 	var refresh *cache.FileRefresh
 	if hasCache {
@@ -479,31 +474,16 @@ func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, target r
 	if kind.format == "" && response.StatusCode == http.StatusOK &&
 		response.Header.Get("Content-Length") == "" && response.Header.Get("Content-Encoding") == "" {
 		if hasCache {
-			res, completed := refresh.Wait(r.Context(), missingLengthWaitLimit)
-			if !completed {
-				if r.Context().Err() != nil {
-					return
-				}
-				retryAfter := cd.MarkFileDownloadBlocked(r.Context(), item.ID)
-				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-				h.writeError(w, r, http.StatusServiceUnavailable, func(m messages) string { return m.Errors.DownloadUnavailable })
+			res, completed := refresh.Wait(r.Context(), metadataWaitLimit)
+			if r.Context().Err() != nil {
 				return
 			}
-			switch res.Outcome {
-			case cache.RefreshNotFound:
-				h.writeError(w, r, http.StatusNotFound, func(m messages) string { return m.Errors.NotFound })
-				return
-			case cache.RefreshUnavailable:
-				retryAfter := cd.MarkFileDownloadBlocked(r.Context(), item.ID)
-				w.Header().Set("Retry-After", strconv.Itoa(max(res.RetryAfter, retryAfter)))
-				h.writeError(w, r, http.StatusServiceUnavailable, func(m messages) string { return m.Errors.DownloadUnavailable })
-				return
-			case cache.RefreshOK:
-				if res.Item.Size != nil && *res.Item.Size >= 0 {
-					resolvedLength = res.Item.Size
-				}
+			if completed && res.Outcome == cache.RefreshOK &&
+				res.Item.Size != nil && *res.Item.Size >= 0 &&
+				matchesStreamRevision(response.Header, res.Item) {
+				resolvedLength = res.Item.Size
 			}
-		} else if item.Size != nil && *item.Size >= 0 {
+		} else if item.Size != nil && *item.Size >= 0 && matchesStreamRevision(response.Header, item) {
 			resolvedLength = item.Size
 		}
 	}
@@ -533,6 +513,39 @@ func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, target r
 			panic(http.ErrAbortHandler)
 		}
 	}
+}
+
+func matchesStreamRevision(headers http.Header, item gdrive.Item) bool {
+	if item.MD5Checksum != "" {
+		if streamMD5 := extractGoogMD5(headers.Values("X-Goog-Hash")); streamMD5 != "" && !strings.EqualFold(streamMD5, item.MD5Checksum) {
+			return false
+		}
+	}
+	if raw := headers.Get("Last-Modified"); raw != "" && !item.ModifiedTime.IsZero() {
+		if lm, err := http.ParseTime(raw); err == nil {
+			if !item.ModifiedTime.UTC().Truncate(time.Second).Equal(lm.UTC().Truncate(time.Second)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func extractGoogMD5(values []string) string {
+	for _, line := range values {
+		for part := range strings.SplitSeq(line, ",") {
+			key, val, ok := strings.Cut(strings.TrimSpace(part), "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(key), "md5") {
+				continue
+			}
+			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(val))
+			if err != nil || len(decoded) == 0 {
+				continue
+			}
+			return hex.EncodeToString(decoded)
+		}
+	}
+	return ""
 }
 
 func copyHeaders(dst, src http.Header, names ...string) {

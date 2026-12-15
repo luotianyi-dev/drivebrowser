@@ -2,6 +2,8 @@ package browser
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -1504,44 +1506,51 @@ func TestCachedFolderSizesChecksumsAndLiveDownloadLength(t *testing.T) {
 	}
 }
 
-func TestDownloadStrictMissingLengthRejectsWith503AndShortCircuitsCooldown(t *testing.T) {
+func TestDownloadStreamsWhenMetadataUnavailableOrRevisionMismatched(t *testing.T) {
 	now := time.Unix(1700000000, 0).UTC()
 	clock := func() time.Time { return now }
 
 	bigFile := object("big", "model.gguf", "application/octet-stream")
-	bigFile.Size = new(int64(999))
-	smallFile := object("small", "note.txt", "text/plain")
-	smallFile.Size = new(int64(5))
-	goneFile := object("gone", "deleted.bin", "application/octet-stream")
-	goneFile.Size = new(int64(123))
+	bigFile.Size = new(int64(999)) // Stale directory-cached size that must not be used on failure.
 
-	var bodyClosed bool
+	versionedFile := object("ver", "weights.bin", "application/octet-stream")
+	versionedFile.Size = new(int64(7))
+	md5Bytes, _ := hex.DecodeString("5d41402abc4b2a76b9719d911017c592")
+	md5B64 := base64.StdEncoding.EncodeToString(md5Bytes)
+
+	unsizedFile := object("unsized", "live-unsized.bin", "application/octet-stream")
+
+	var responseHeader http.Header
 	d := &fakeDrive{
 		children: map[string][]gdrive.Item{
-			"root": {bigFile, smallFile, goneFile},
+			"root": {bigFile, versionedFile, unsizedFile},
+		},
+		items: map[string]gdrive.Item{
+			"unsized": unsizedFile,
 		},
 		itemErr: map[string]error{
 			"big": &googleapi.Error{
 				Code:   http.StatusForbidden,
 				Errors: []googleapi.ErrorItem{{Reason: "userRateLimitExceeded"}},
 			},
-			"small": errors.New("Metadata glitch"),
-			"gone":  &googleapi.Error{Code: http.StatusNotFound},
 		},
 	}
 	d.transfer = func(_ context.Context, id, _ string) (*http.Response, error) {
-		if id == "small" {
+		hdr := http.Header{}
+		if responseHeader != nil {
+			hdr = responseHeader.Clone()
+		}
+		if id == "ver" {
 			return &http.Response{
 				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Length": {"5"}},
-				Body:       io.NopCloser(strings.NewReader("hello")),
+				Header:     hdr,
+				Body:       io.NopCloser(strings.NewReader("payload")),
 			}, nil
 		}
-		stream := &streamBody{remaining: 999}
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Header:     http.Header{},
-			Body:       closeObserver{ReadCloser: stream, onClose: func() { bodyClosed = true; _ = stream.Close() }},
+			Header:     hdr,
+			Body:       io.NopCloser(strings.NewReader("streamed-without-length")),
 		}, nil
 	}
 
@@ -1559,57 +1568,58 @@ func TestDownloadStrictMissingLengthRejectsWith503AndShortCircuitsCooldown(t *te
 
 	h := New(tree, "Drivebrowser", nil, nil, true, Footer{})
 
-	// 1. Missing upstream Content-Length + rate-limited Files.Get closes upstream body without
-	// falling back to cached Size=999, returns 503 with Retry-After: 60, and locks fileID for 60s.
+	// 1. Metadata rate-limited: download still succeeds (200 OK) via direct streaming without
+	// filling stale cached Size=999; subsequent download during 60s backoff also streams while
+	// suppressing Files.Get.
 	w1 := request(h, "/_/model.gguf", "")
-	if w1.Code != http.StatusServiceUnavailable || w1.Header().Get("Retry-After") != "60" || !bodyClosed {
-		t.Fatalf("Expected 503 with Retry-After=60 and closed upstream body, got code=%d retry=%q closed=%v",
-			w1.Code, w1.Header().Get("Retry-After"), bodyClosed)
+	if w1.Code != http.StatusOK || w1.Header().Get("Content-Length") != "" || w1.Body.String() != "streamed-without-length" {
+		t.Fatalf("Expected rate-limited metadata to fall back to streaming 200 OK without Content-Length, got code=%d len=%q body=%q",
+			w1.Code, w1.Header().Get("Content-Length"), w1.Body.String())
 	}
-
-	// Subsequent retry during the 60s cooldown short-circuits before calling Download() or Get().
-	transfersBefore := d.transferCalls
-	getsBefore := d.getCalls
+	getsAfterFirst := d.getCalls
 	now = now.Add(30 * time.Second)
 	w2 := request(h, "/_/model.gguf", "")
-	if w2.Code != http.StatusServiceUnavailable || w2.Header().Get("Retry-After") != "60" ||
-		d.transferCalls != transfersBefore || d.getCalls != getsBefore {
-		t.Fatalf("Expected cooldown short-circuit with 0 upstream calls, got code=%d transfers=+%d gets=+%d",
-			w2.Code, d.transferCalls-transfersBefore, d.getCalls-getsBefore)
+	if w2.Code != http.StatusOK || w2.Header().Get("Content-Length") != "" ||
+		w2.Body.String() != "streamed-without-length" || d.getCalls != getsAfterFirst {
+		t.Fatalf("Expected backoff to apply only to Files.Get while allowing streaming download, code=%d gets=+%d",
+			w2.Code, d.getCalls-getsAfterFirst)
 	}
 
-	// After 60s cooldown expires, a second rate-limit escalates backoff to 120s (Retry-After: 120).
-	now = now.Add(30 * time.Second)
-	w3 := request(h, "/_/model.gguf", "")
-	if w3.Code != http.StatusServiceUnavailable || w3.Header().Get("Retry-After") != "120" {
-		t.Fatalf("Expected escalated Retry-After=120 on second rate-limit failure, got code=%d retry=%q",
-			w3.Code, w3.Header().Get("Retry-After"))
+	// 2. Metadata succeeds but reports unknown size (nil): streams directly without Content-Length.
+	wUnsized := request(h, "/_/live-unsized.bin", "")
+	if wUnsized.Code != http.StatusOK || wUnsized.Header().Get("Content-Length") != "" || wUnsized.Body.String() != "streamed-without-length" {
+		t.Fatalf("Expected unknown metadata size to stream without Content-Length, got code=%d len=%q",
+			wUnsized.Code, wUnsized.Header().Get("Content-Length"))
 	}
 
-	// 2. Small file where upstream Download() already carries Content-Length still succeeds (200 OK)
-	// even if background Files.Get fails, and direct Download() failure still returns 502.
-	wSmall := request(h, "/_/note.txt", "")
-	if wSmall.Code != http.StatusOK || wSmall.Header().Get("Content-Length") != "5" || wSmall.Body.String() != "hello" {
-		t.Fatalf("Expected file with upstream Content-Length to succeed despite Get failure: code=%d len=%q",
-			wSmall.Code, wSmall.Header().Get("Content-Length"))
+	// 3. Revision correspondence check: mismatched X-Goog-Hash MD5 omits Content-Length and streams;
+	// matching X-Goog-Hash MD5 writes trustworthy Content-Length.
+	freshVer := versionedFile
+	freshVer.Size = new(int64(7))
+	freshVer.MD5Checksum = "ffffffffffffffffffffffffffffffff"
+	d.items["ver"] = freshVer
+	responseHeader = http.Header{"X-Goog-Hash": {"crc32c=AAAAAA==, md5=" + md5B64}}
+
+	wMismatch := request(h, "/_/weights.bin", "")
+	if wMismatch.Code != http.StatusOK || wMismatch.Header().Get("Content-Length") != "" || wMismatch.Body.String() != "payload" {
+		t.Fatalf("Expected mismatched stream MD5 to omit Content-Length and stream safely, got len=%q",
+			wMismatch.Header().Get("Content-Length"))
 	}
 
-	// 3. Missing Content-Length where Files.Get returns 404 responds with 404 and prunes parent cache.
-	wGone := request(h, "/_/deleted.bin", "")
-	if wGone.Code != http.StatusNotFound {
-		t.Fatalf("Expected 404 when Files.Get reports deleted item, got %d", wGone.Code)
-	}
-	transfersBefore = d.transferCalls
-	wGone2 := request(h, "/_/deleted.bin", "")
-	if wGone2.Code != http.StatusNotFound || d.transferCalls != transfersBefore {
-		t.Fatalf("Expected pruned deleted file to 404 in memory without upstream transfer")
+	now = now.Add(6 * time.Second)
+	freshVer.MD5Checksum = "5d41402abc4b2a76b9719d911017c592"
+	d.items["ver"] = freshVer
+	wMatch := request(h, "/_/weights.bin", "")
+	if wMatch.Code != http.StatusOK || wMatch.Header().Get("Content-Length") != "7" || wMatch.Body.String() != "payload" {
+		t.Fatalf("Expected matching stream MD5 to populate Content-Length=7, got code=%d len=%q",
+			wMatch.Code, wMatch.Header().Get("Content-Length"))
 	}
 
 	// 4. Direct upstream Download() failure continues to return 502 Bad Gateway.
 	d.transfer = func(context.Context, string, string) (*http.Response, error) {
 		return nil, errors.New("Direct stream failure")
 	}
-	wStreamErr := request(h, "/_/note.txt", "")
+	wStreamErr := request(h, "/_/weights.bin", "")
 	if wStreamErr.Code != http.StatusBadGateway {
 		t.Fatalf("Expected 502 on direct Download() error, got %d", wStreamErr.Code)
 	}
@@ -1728,18 +1738,6 @@ func TestAcceptJSONAndListingTypeErrorResponses(t *testing.T) {
 		t.Fatalf("Expected localized HTML error when text/html is primary, got %d %q %s",
 			wHTML.Code, wHTML.Header().Get("Content-Type"), wHTML.Body.String())
 	}
-}
-
-type closeObserver struct {
-	io.ReadCloser
-	onClose func()
-}
-
-func (c closeObserver) Close() error {
-	if c.onClose != nil {
-		c.onClose()
-	}
-	return c.ReadCloser.Close()
 }
 
 type streamBody struct {

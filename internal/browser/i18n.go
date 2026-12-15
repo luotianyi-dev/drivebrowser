@@ -69,7 +69,6 @@ type errorMessages struct {
 	RenderFailed        string `json:"render_failed"`
 	RangeNotSatisfiable string `json:"range_not_satisfiable"`
 	DownloadFailed      string `json:"download_failed"`
-	DownloadUnavailable string `json:"download_unavailable"`
 	ExportFailed        string `json:"export_failed"`
 }
 

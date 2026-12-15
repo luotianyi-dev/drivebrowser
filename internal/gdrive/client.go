@@ -21,7 +21,7 @@ import (
 
 const (
 	FolderMIME      = "application/vnd.google-apps.folder"
-	fileFields      = "id,name,mimeType,size,modifiedTime,trashed,capabilities(canDownload)"
+	fileFields      = "id,name,mimeType,size,md5Checksum,modifiedTime,trashed,capabilities(canDownload)"
 	rateLimitHeader = "X-Drivebrowser-Rate-Limit-Reason"
 )
 
@@ -30,6 +30,7 @@ type Item struct {
 	Name         string    `json:"name"`
 	MIMEType     string    `json:"mimeType"`
 	Size         *int64    `json:"size,string"`
+	MD5Checksum  string    `json:"md5Checksum,omitempty"`
 	ModifiedTime time.Time `json:"modifiedTime"`
 	Trashed      bool      `json:"trashed"`
 	Capabilities struct {

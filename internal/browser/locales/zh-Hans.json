@@ -37,7 +37,6 @@
     "render_failed": "无法渲染目录页面。",
     "range_not_satisfiable": "请求的字节范围超出了文件大小。",
     "download_failed": "Google Drive 无法下载此文件。",
-    "download_unavailable": "此文件当前暂时无法下载，请稍后再试。",
     "export_failed": "Google Drive 无法导出此文档。"
   }
 }

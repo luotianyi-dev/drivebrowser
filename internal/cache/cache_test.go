@@ -561,45 +561,32 @@ func TestExponentialBackoffForFileAndDirectorySWR(t *testing.T) {
 
 	// 1. Ordinary network failure curve on file metadata: 5s -> 10s -> 20s -> 40s -> 80s -> 160s -> 300s (capped).
 	up.itemErr["net-f"] = errors.New("Upstream connection reset")
-	wantNetSteps := []struct {
-		dur        time.Duration
-		retryAfter int
-	}{
-		{5 * time.Second, 60},
-		{10 * time.Second, 60},
-		{20 * time.Second, 60},
-		{40 * time.Second, 60},
-		{80 * time.Second, 80},
-		{160 * time.Second, 160},
-		{300 * time.Second, 300},
-		{300 * time.Second, 300},
+	wantNetSteps := []time.Duration{
+		5 * time.Second,
+		10 * time.Second,
+		20 * time.Second,
+		40 * time.Second,
+		80 * time.Second,
+		160 * time.Second,
+		300 * time.Second,
+		300 * time.Second,
 	}
 	expectedGets := 0
-	for i, step := range wantNetSteps {
+	for i, dur := range wantNetSteps {
 		res, ok := tree.StartFileRefresh("root", "", "net-f").Wait(t.Context(), time.Second)
 		expectedGets++
-		if !ok || res.Outcome != RefreshUnavailable || res.RetryAfter != step.retryAfter || up.getCount("net-f") != expectedGets {
-			t.Fatalf("Step %d: got (%+v, calls=%d), want RetryAfter=%d calls=%d",
-				i, res, up.getCount("net-f"), step.retryAfter, expectedGets)
+		if !ok || res.Outcome != RefreshUnavailable || up.getCount("net-f") != expectedGets {
+			t.Fatalf("Step %d: got (%+v, calls=%d), want RefreshUnavailable calls=%d",
+				i, res, up.getCount("net-f"), expectedGets)
 		}
-		retryAfter := tree.MarkFileDownloadBlocked(t.Context(), "net-f")
-		if retryAfter != step.retryAfter {
-			t.Fatalf("Step %d MarkFileDownloadBlocked RetryAfter=%d, want %d", i, retryAfter, step.retryAfter)
-		}
-		// Still blocked 1s before expiry without hitting upstream.
-		clock.Advance(step.dur - time.Second)
-		if blocked, _ := tree.CheckFileDownloadBlock(t.Context(), "net-f"); !blocked {
-			t.Fatalf("Step %d: expected download block to remain active before %v", i, step.dur)
-		}
+		// Still cooling down 1s before expiry without hitting upstream.
+		clock.Advance(dur - time.Second)
 		resMid, _ := tree.StartFileRefresh("root", "", "net-f").Wait(t.Context(), time.Second)
 		if resMid.Outcome != RefreshUnavailable || up.getCount("net-f") != expectedGets {
-			t.Fatalf("Step %d: expected cooldown to suppress upstream Get", i)
+			t.Fatalf("Step %d: expected cooldown to suppress upstream Get before %v", i, dur)
 		}
 		// Advance past BlockedUntil to allow next probe.
 		clock.Advance(time.Second)
-		if blocked, _ := tree.CheckFileDownloadBlock(t.Context(), "net-f"); blocked {
-			t.Fatalf("Step %d: expected download block to expire at %v", i, step.dur)
-		}
 	}
 
 	// Recovery immediately resets the backoff state.
@@ -631,20 +618,23 @@ func TestExponentialBackoffForFileAndDirectorySWR(t *testing.T) {
 		Errors: []googleapi.ErrorItem{{Reason: "userRateLimitExceeded"}},
 	}
 	up.mu.Unlock()
-	for i, step := range []struct {
-		dur        time.Duration
-		retryAfter int
-	}{
-		{60 * time.Second, 60},
-		{120 * time.Second, 120},
-		{240 * time.Second, 240},
-		{300 * time.Second, 300},
+	expectedRLGets := 0
+	for i, dur := range []time.Duration{
+		60 * time.Second,
+		120 * time.Second,
+		240 * time.Second,
+		300 * time.Second,
 	} {
 		res, _ := tree.StartFileRefresh("root", "", "rl-f").Wait(t.Context(), time.Second)
-		if res.Outcome != RefreshUnavailable || res.RetryAfter != step.retryAfter {
-			t.Fatalf("Rate-limit step %d: got %+v, want RetryAfter=%d", i, res, step.retryAfter)
+		expectedRLGets++
+		if res.Outcome != RefreshUnavailable || up.getCount("rl-f") != expectedRLGets {
+			t.Fatalf("Rate-limit step %d: got %+v, calls=%d", i, res, up.getCount("rl-f"))
 		}
-		clock.Advance(step.dur)
+		state, ok := tree.getCooldown(t.Context(), fileCooldownKey("rl-f"))
+		if !ok || state.LastDuration != dur {
+			t.Fatalf("Rate-limit step %d: LastDuration=%v, want %v", i, state.LastDuration, dur)
+		}
+		clock.Advance(dur)
 	}
 
 	// 3. Background directory SWR refresh also backs off exponentially (60s -> 120s on rate limit)
@@ -680,6 +670,160 @@ func TestExponentialBackoffForFileAndDirectorySWR(t *testing.T) {
 		state, ok := tree.getCooldown(t.Context(), dirCooldownKey("root"))
 		return ok && state.LastDuration == 120*time.Second
 	})
+}
+
+func TestSingleflightFirstCallerCancelDoesNotAbortPeers(t *testing.T) {
+	clock := newFakeClock()
+	up := newMockUpstream()
+	up.children["shared-dir"] = []gdrive.Item{fileItem("f1", "archive.tar.zst", 4096)}
+
+	dirStarted := make(chan struct{})
+	dirRelease := make(chan struct{})
+	up.onChildren = func(parentID string) {
+		if parentID == "shared-dir" {
+			close(dirStarted)
+			<-dirRelease
+		}
+	}
+
+	noAutoScan := false
+	tree := NewTree(t.Context(), up, NewMemoryStoreWithClock(clock.Now), Options{
+		TTL:       10 * time.Minute,
+		StartScan: &noAutoScan,
+		Now:       clock.Now,
+	})
+	defer tree.Close()
+
+	// 1. Directory (fetchChildren): first caller cancels mid-flight; second caller still succeeds.
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	errCh1 := make(chan error, 1)
+	go func() {
+		_, err := tree.Directory(ctx1, "shared-dir", "shared")
+		errCh1 <- err
+	}()
+	<-dirStarted
+
+	type dirRes struct {
+		dir CachedDir
+		err error
+	}
+	resCh2 := make(chan dirRes, 1)
+	go func() {
+		// Ensure second caller is parked inside waitCall before canceling ctx1.
+		dir, err := tree.Directory(t.Context(), "shared-dir", "shared")
+		resCh2 <- dirRes{dir: dir, err: err}
+	}()
+	waitForCondition(t, func() bool {
+		tree.dirFlights.mu.Lock()
+		_, active := tree.dirFlights.calls["shared-dir"]
+		tree.dirFlights.mu.Unlock()
+		return active
+	})
+	time.Sleep(10 * time.Millisecond)
+
+	cancel1()
+	if err1 := <-errCh1; !errors.Is(err1, context.Canceled) {
+		t.Fatalf("Expected canceled first caller to return context.Canceled, got %v", err1)
+	}
+
+	close(dirRelease)
+	got2 := <-resCh2
+	if got2.err != nil || len(got2.dir.Children) != 1 || got2.dir.TotalSize == nil || *got2.dir.TotalSize != 4096 {
+		t.Fatalf("Expected second caller to succeed after first caller canceled, got %+v, err=%v", got2.dir, got2.err)
+	}
+	if up.listCount("shared-dir") != 1 {
+		t.Fatalf("Expected exactly 1 upstream Children query, got %d", up.listCount("shared-dir"))
+	}
+
+	// 2. ReadChecksum: first caller cancels mid-flight; second caller still receives checksum content.
+	sumStarted := make(chan struct{})
+	sumRelease := make(chan struct{})
+	mtime := clock.Now()
+	var loaderCalls atomic.Int32
+	loader := func(c context.Context) (string, bool, error) {
+		loaderCalls.Add(1)
+		close(sumStarted)
+		select {
+		case <-sumRelease:
+			return "abc123  archive.tar.zst", true, nil
+		case <-c.Done():
+			return "", false, c.Err()
+		}
+	}
+
+	sumCtx1, cancelSum1 := context.WithCancel(t.Context())
+	sumDone1 := make(chan bool, 1)
+	go func() {
+		_, ok := tree.ReadChecksum(sumCtx1, "sum-id", mtime, loader)
+		sumDone1 <- ok
+	}()
+	<-sumStarted
+
+	type sumRes struct {
+		content string
+		ok      bool
+	}
+	sumDone2 := make(chan sumRes, 1)
+	go func() {
+		content, ok := tree.ReadChecksum(t.Context(), "sum-id", mtime, loader)
+		sumDone2 <- sumRes{content: content, ok: ok}
+	}()
+	time.Sleep(10 * time.Millisecond)
+
+	cancelSum1()
+	if ok1 := <-sumDone1; ok1 {
+		t.Fatal("Expected canceled first checksum caller to return ok=false")
+	}
+
+	close(sumRelease)
+	gotSum2 := <-sumDone2
+	if !gotSum2.ok || gotSum2.content != "abc123  archive.tar.zst" || loaderCalls.Load() != 1 {
+		t.Fatalf("Expected second checksum caller to succeed via shared flight, got %+v, calls=%d",
+			gotSum2, loaderCalls.Load())
+	}
+}
+
+func TestMessagePackCodecRoundtripAndBinaryStorage(t *testing.T) {
+	clock := newFakeClock()
+	store := NewMemoryStoreWithClock(clock.Now)
+	up := newMockUpstream()
+	item := fileItem("f1", "video.mp4", 0)
+	item.MD5Checksum = "d41d8cd98f00b204e9800998ecf8427e"
+	item.Capabilities.CanDownload = new(true)
+	up.children["root"] = []gdrive.Item{item}
+
+	noAutoScan := false
+	tree := NewTree(t.Context(), up, store, Options{
+		TTL:       10 * time.Minute,
+		StartScan: &noAutoScan,
+		Now:       clock.Now,
+	})
+	defer tree.Close()
+
+	if _, err := tree.Directory(t.Context(), "root", ""); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok, err := store.Get(t.Context(), dirKey("root"))
+	if err != nil || !ok || len(raw) == 0 {
+		t.Fatalf("Expected stored binary payload, ok=%v err=%v", ok, err)
+	}
+	if raw[0] == '{' {
+		t.Fatalf("Expected binary MessagePack encoding in KV store, got JSON: %s", raw)
+	}
+
+	decoded, err := unmarshalCachedDir(raw)
+	if err != nil || len(decoded.Children) != 1 {
+		t.Fatalf("Failed to decode MessagePack CachedDir: %+v, %v", decoded, err)
+	}
+	gotItem := decoded.Children[0].Item
+	if gotItem.ID != "f1" || gotItem.Size == nil || *gotItem.Size != 0 ||
+		gotItem.MD5Checksum != item.MD5Checksum ||
+		gotItem.Capabilities.CanDownload == nil || !*gotItem.Capabilities.CanDownload {
+		t.Fatalf("MessagePack roundtrip lost item fields: %+v", gotItem)
+	}
+	if _, err := unmarshalCachedDir(append(raw, 0x00)); err == nil {
+		t.Fatal("Expected trailing bytes to fail MessagePack unmarshal")
+	}
 }
 
 func waitForCondition(t *testing.T, fn func() bool) {

@@ -37,7 +37,6 @@
     "render_failed": "The directory page could not be rendered.",
     "range_not_satisfiable": "The requested byte range is outside this file.",
     "download_failed": "Google Drive could not download this file.",
-    "download_unavailable": "This file download is temporarily unavailable. Please try again later.",
     "export_failed": "Google Drive could not export this document."
   }
 }

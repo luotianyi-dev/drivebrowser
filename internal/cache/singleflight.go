@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 type flightCall[T any] struct {
@@ -16,9 +17,14 @@ type flightGroup[T any] struct {
 	calls map[string]*flightCall[T]
 }
 
-// Do deduplicates concurrent work for the same key. The leader executes fn with
-// runCtx so one canceled HTTP client does not abort shared cache fills for peers.
-func (g *flightGroup[T]) Do(callerCtx, runCtx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
+// Do deduplicates concurrent work for the same key. The shared task creates and
+// cancels its own timeout context derived from baseCtx so an early caller
+// disconnect only ends that caller's wait without aborting peers.
+func (g *flightGroup[T]) Do(callerCtx, baseCtx context.Context, timeout time.Duration, key string, fn func(context.Context) (T, error)) (T, error) {
+	if err := callerCtx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
 	g.mu.Lock()
 	if g.calls == nil {
 		g.calls = make(map[string]*flightCall[T])
@@ -32,6 +38,8 @@ func (g *flightGroup[T]) Do(callerCtx, runCtx context.Context, key string, fn fu
 	g.mu.Unlock()
 
 	go func() {
+		runCtx, cancel := context.WithTimeout(baseCtx, timeout)
+		defer cancel()
 		defer func() {
 			g.mu.Lock()
 			delete(g.calls, key)

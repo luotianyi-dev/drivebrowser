@@ -32,8 +32,6 @@ type Drive interface {
 type cachedDrive interface {
 	Directory(ctx context.Context, folderID, relPath string) (cache.CachedDir, error)
 	ReadChecksum(ctx context.Context, fileID string, modifiedTime time.Time, loader func(context.Context) (string, bool, error)) (string, bool)
-	CheckFileDownloadBlock(ctx context.Context, fileID string) (bool, int)
-	MarkFileDownloadBlocked(ctx context.Context, fileID string) int
 	StartFileRefresh(parentID, parentRelPath, fileID string) *cache.FileRefresh
 }
 

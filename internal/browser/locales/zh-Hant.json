@@ -37,7 +37,6 @@
     "render_failed": "無法算繪目錄頁面。",
     "range_not_satisfiable": "請求的位元組範圍超出了檔案大小。",
     "download_failed": "Google Drive 無法下載此檔案。",
-    "download_unavailable": "此檔案目前暫時無法下載，請稍後再試。",
     "export_failed": "Google Drive 無法匯出此文件。"
   }
 }

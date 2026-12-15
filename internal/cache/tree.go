@@ -2,7 +2,6 @@ package cache
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,7 +23,6 @@ const (
 	baseRateLimitBackoff = 60 * time.Second
 	maxFailureBackoff    = 300 * time.Second
 	minCooldownRetainTTL = 2 * time.Minute
-	minClientRetryAfter  = 60
 	fileFreshWindow      = 5 * time.Second
 	upstreamTimeout      = 30 * time.Second
 	minRetainTTL         = 24 * time.Hour
@@ -66,14 +64,13 @@ type CachedDir struct {
 }
 
 type cachedChecksum struct {
-	Valid   bool   `json:"valid"`
-	Content string `json:"content,omitempty"`
+	Valid   bool
+	Content string
 }
 
 type cooldownState struct {
-	BlockedUntil  time.Time     `json:"blockedUntil"`
-	LastDuration  time.Duration `json:"lastDuration"`
-	BlockDownload bool          `json:"blockDownload,omitempty"`
+	BlockedUntil time.Time
+	LastDuration time.Duration
 }
 
 type fetchedList struct {
@@ -90,9 +87,8 @@ const (
 )
 
 type FileRefreshResult struct {
-	Outcome    RefreshOutcome
-	Item       gdrive.Item
-	RetryAfter int
+	Outcome RefreshOutcome
+	Item    gdrive.Item
 }
 
 type recentFileEntry struct {
@@ -249,7 +245,7 @@ func (t *Tree) getOrLoadDirectory(ctx context.Context, folderID, relPath string,
 	now := t.opts.Now()
 	if ok {
 		if !cached.HasRelPath && hasRelPath {
-			cached = t.upgradeRelPath(ctx, folderID, relPath)
+			cached = t.upgradeRelPath(t.baseCtx, folderID, relPath)
 		}
 		if !now.Before(cached.SoftExpiresAt) {
 			t.triggerAsyncDirRefresh(folderID, relPath, hasRelPath)
@@ -261,25 +257,20 @@ func (t *Tree) getOrLoadDirectory(ctx context.Context, folderID, relPath string,
 	if err != nil {
 		return CachedDir{}, err
 	}
-	return t.upsertSingleLayer(ctx, folderID, relPath, hasRelPath, fetched.items, fetched.fetchedAt), nil
+	return t.upsertSingleLayer(t.baseCtx, folderID, relPath, hasRelPath, fetched.items, fetched.fetchedAt), nil
 }
 
 func (t *Tree) ReadChecksum(ctx context.Context, fileID string, modifiedTime time.Time, loader func(context.Context) (string, bool, error)) (string, bool) {
 	key := checksumKey(fileID, modifiedTime)
 	if raw, ok, err := t.store.Get(ctx, key); err == nil && ok {
-		var cached cachedChecksum
-		if json.Unmarshal(raw, &cached) == nil {
+		if cached, err := unmarshalChecksum(raw); err == nil {
 			return cached.Content, cached.Valid
 		}
 	}
 
-	runCtx, cancel := context.WithTimeout(t.baseCtx, upstreamTimeout)
-	defer cancel()
-
-	res, err := t.checksumFlights.Do(ctx, runCtx, key, func(c context.Context) (cachedChecksum, error) {
+	res, err := t.checksumFlights.Do(ctx, t.baseCtx, upstreamTimeout, key, func(c context.Context) (cachedChecksum, error) {
 		if raw, ok, err := t.store.Get(c, key); err == nil && ok {
-			var cached cachedChecksum
-			if json.Unmarshal(raw, &cached) == nil {
+			if cached, err := unmarshalChecksum(raw); err == nil {
 				return cached, nil
 			}
 		}
@@ -288,7 +279,7 @@ func (t *Tree) ReadChecksum(ctx context.Context, fileID string, modifiedTime tim
 			return cachedChecksum{}, err
 		}
 		entry := cachedChecksum{Valid: valid, Content: content}
-		if encoded, err := json.Marshal(entry); err == nil {
+		if encoded, err := marshalChecksum(entry); err == nil {
 			_ = t.store.Set(c, key, encoded, t.retainTTL)
 		}
 		return entry, nil
@@ -299,59 +290,16 @@ func (t *Tree) ReadChecksum(ctx context.Context, fileID string, modifiedTime tim
 	return res.Content, res.Valid
 }
 
-// CheckFileDownloadBlock reports whether downloads for fileID are currently
-// short-circuited due to an active missing-size metadata backoff window.
-func (t *Tree) CheckFileDownloadBlock(ctx context.Context, fileID string) (bool, int) {
-	state, ok := t.getCooldown(ctx, fileCooldownKey(fileID))
-	if !ok || !state.BlockDownload {
-		return false, 0
-	}
-	now := t.opts.Now()
-	if !now.Before(state.BlockedUntil) {
-		return false, 0
-	}
-	return true, retryAfterSeconds(now, state.BlockedUntil)
-}
-
-// MarkFileDownloadBlocked promotes an existing file metadata backoff (or starts
-// a new ordinary failure backoff) so subsequent downloads short-circuit with 503
-// before opening upstream media streams until the cooldown expires.
-func (t *Tree) MarkFileDownloadBlocked(ctx context.Context, fileID string) int {
-	key := fileCooldownKey(fileID)
-	mu := t.shard(key)
-	mu.Lock()
-	defer mu.Unlock()
-
-	now := t.opts.Now()
-	state, ok := t.getCooldown(ctx, key)
-	if ok && now.Before(state.BlockedUntil) {
-		if !state.BlockDownload {
-			state.BlockDownload = true
-			t.putCooldown(ctx, key, state)
-		}
-		return retryAfterSeconds(now, state.BlockedUntil)
-	}
-	state = applyNextBackoff(state, now, false, true)
-	t.putCooldown(ctx, key, state)
-	return retryAfterSeconds(now, state.BlockedUntil)
-}
-
 func (t *Tree) StartFileRefresh(parentID, parentRelPath, fileID string) *FileRefresh {
 	now := t.opts.Now()
 	if recent, ok := t.getRecentFile(fileID, now); ok {
 		return newResolvedRefresh(FileRefreshResult{Outcome: RefreshOK, Item: recent})
 	}
 	if state, ok := t.getCooldown(t.baseCtx, fileCooldownKey(fileID)); ok && now.Before(state.BlockedUntil) {
-		return newResolvedRefresh(FileRefreshResult{
-			Outcome:    RefreshUnavailable,
-			RetryAfter: retryAfterSeconds(now, state.BlockedUntil),
-		})
+		return newResolvedRefresh(FileRefreshResult{Outcome: RefreshUnavailable})
 	}
 	if t.baseCtx.Err() != nil {
-		return newResolvedRefresh(FileRefreshResult{
-			Outcome:    RefreshUnavailable,
-			RetryAfter: minClientRetryAfter,
-		})
+		return newResolvedRefresh(FileRefreshResult{Outcome: RefreshUnavailable})
 	}
 
 	refresh := &FileRefresh{done: make(chan struct{})}
@@ -360,20 +308,14 @@ func (t *Tree) StartFileRefresh(parentID, parentRelPath, fileID string) *FileRef
 		defer t.wg.Done()
 		defer close(refresh.done)
 
-		runCtx, cancel := context.WithTimeout(t.baseCtx, upstreamTimeout)
-		defer cancel()
-
-		res, _ := t.fileFlights.Do(runCtx, runCtx, fileID, func(c context.Context) (FileRefreshResult, error) {
+		res, _ := t.fileFlights.Do(t.baseCtx, t.baseCtx, upstreamTimeout, fileID, func(c context.Context) (FileRefreshResult, error) {
 			checkNow := t.opts.Now()
 			if recent, ok := t.getRecentFile(fileID, checkNow); ok {
 				return FileRefreshResult{Outcome: RefreshOK, Item: recent}, nil
 			}
 			cKey := fileCooldownKey(fileID)
 			if state, ok := t.getCooldown(c, cKey); ok && checkNow.Before(state.BlockedUntil) {
-				return FileRefreshResult{
-					Outcome:    RefreshUnavailable,
-					RetryAfter: retryAfterSeconds(checkNow, state.BlockedUntil),
-				}, nil
+				return FileRefreshResult{Outcome: RefreshUnavailable}, nil
 			}
 
 			item, err := t.upstream.Get(c, fileID)
@@ -384,11 +326,8 @@ func (t *Tree) StartFileRefresh(parentID, parentRelPath, fileID string) *FileRef
 					t.removeChild(c, parentID, parentRelPath, fileID)
 					return FileRefreshResult{Outcome: RefreshNotFound}, nil
 				}
-				state := t.recordCooldownFailure(c, cKey, isFileGetRateLimited(err), false)
-				return FileRefreshResult{
-					Outcome:    RefreshUnavailable,
-					RetryAfter: retryAfterSeconds(fetchedAt, state.BlockedUntil),
-				}, nil
+				t.recordCooldownFailure(c, cKey, isFileGetRateLimited(err))
+				return FileRefreshResult{Outcome: RefreshUnavailable}, nil
 			}
 
 			t.clearCooldown(c, cKey)
@@ -434,21 +373,12 @@ func nextBackoffDuration(last time.Duration, rateLimited bool) time.Duration {
 	return next
 }
 
-func applyNextBackoff(prev cooldownState, now time.Time, rateLimited, blockDownload bool) cooldownState {
+func applyNextBackoff(prev cooldownState, now time.Time, rateLimited bool) cooldownState {
 	d := nextBackoffDuration(prev.LastDuration, rateLimited)
 	return cooldownState{
-		BlockedUntil:  now.Add(d),
-		LastDuration:  d,
-		BlockDownload: prev.BlockDownload || blockDownload,
+		BlockedUntil: now.Add(d),
+		LastDuration: d,
 	}
-}
-
-func retryAfterSeconds(now, blockedUntil time.Time) int {
-	rem := 0
-	if blockedUntil.After(now) {
-		rem = int((blockedUntil.Sub(now) + time.Second - 1) / time.Second)
-	}
-	return max(minClientRetryAfter, rem)
 }
 
 func (t *Tree) getCooldown(ctx context.Context, key string) (cooldownState, bool) {
@@ -456,15 +386,15 @@ func (t *Tree) getCooldown(ctx context.Context, key string) (cooldownState, bool
 	if err != nil || !ok {
 		return cooldownState{}, false
 	}
-	var state cooldownState
-	if json.Unmarshal(raw, &state) != nil {
+	state, err := unmarshalCooldown(raw)
+	if err != nil {
 		return cooldownState{}, false
 	}
 	return state, true
 }
 
 func (t *Tree) putCooldown(ctx context.Context, key string, state cooldownState) {
-	raw, err := json.Marshal(state)
+	raw, err := marshalCooldown(state)
 	if err != nil {
 		return
 	}
@@ -472,7 +402,7 @@ func (t *Tree) putCooldown(ctx context.Context, key string, state cooldownState)
 	_ = t.store.Set(ctx, key, raw, retain)
 }
 
-func (t *Tree) recordCooldownFailure(ctx context.Context, key string, rateLimited, blockDownload bool) cooldownState {
+func (t *Tree) recordCooldownFailure(ctx context.Context, key string, rateLimited bool) cooldownState {
 	mu := t.shard(key)
 	mu.Lock()
 	defer mu.Unlock()
@@ -480,13 +410,9 @@ func (t *Tree) recordCooldownFailure(ctx context.Context, key string, rateLimite
 	now := t.opts.Now()
 	prev, _ := t.getCooldown(ctx, key)
 	if now.Before(prev.BlockedUntil) {
-		if blockDownload && !prev.BlockDownload {
-			prev.BlockDownload = true
-			t.putCooldown(ctx, key, prev)
-		}
 		return prev
 	}
-	next := applyNextBackoff(prev, now, rateLimited, blockDownload)
+	next := applyNextBackoff(prev, now, rateLimited)
 	t.putCooldown(ctx, key, next)
 	return next
 }
@@ -704,9 +630,7 @@ func (t *Tree) ScanOnce(ctx context.Context) error {
 }
 
 func (t *Tree) fetchChildren(ctx context.Context, folderID string) (fetchedList, error) {
-	runCtx, cancel := context.WithTimeout(t.baseCtx, upstreamTimeout)
-	defer cancel()
-	return t.dirFlights.Do(ctx, runCtx, folderID, func(c context.Context) (fetchedList, error) {
+	return t.dirFlights.Do(ctx, t.baseCtx, upstreamTimeout, folderID, func(c context.Context) (fetchedList, error) {
 		items, err := t.upstream.Children(c, folderID, "")
 		if err != nil {
 			return fetchedList{}, err
@@ -732,24 +656,21 @@ func (t *Tree) triggerAsyncDirRefresh(folderID, relPath string, hasRelPath bool)
 		defer t.wg.Done()
 		defer t.endDirRefresh(folderID)
 
-		runCtx, cancel := context.WithTimeout(t.baseCtx, upstreamTimeout)
-		defer cancel()
-
-		fetched, err := t.fetchChildren(runCtx, folderID)
+		fetched, err := t.fetchChildren(t.baseCtx, folderID)
 		if err != nil {
 			if isNotFoundError(err) {
-				t.clearCooldown(runCtx, cKey)
+				t.clearCooldown(t.baseCtx, cKey)
 				mu := t.shard(folderID)
 				mu.Lock()
-				_ = t.store.Delete(runCtx, dirKey(folderID))
+				_ = t.store.Delete(t.baseCtx, dirKey(folderID))
 				mu.Unlock()
 				return
 			}
-			t.recordCooldownFailure(runCtx, cKey, gdrive.IsRateLimitError(err), false)
+			t.recordCooldownFailure(t.baseCtx, cKey, gdrive.IsRateLimitError(err))
 			return
 		}
-		t.clearCooldown(runCtx, cKey)
-		t.upsertSingleLayer(runCtx, folderID, relPath, hasRelPath, fetched.items, fetched.fetchedAt)
+		t.clearCooldown(t.baseCtx, cKey)
+		t.upsertSingleLayer(t.baseCtx, folderID, relPath, hasRelPath, fetched.items, fetched.fetchedAt)
 	}()
 }
 
@@ -1030,15 +951,15 @@ func (t *Tree) getCachedDir(ctx context.Context, folderID string) (CachedDir, bo
 	if err != nil || !ok {
 		return CachedDir{}, false, err
 	}
-	var dir CachedDir
-	if err := json.Unmarshal(raw, &dir); err != nil {
+	dir, err := unmarshalCachedDir(raw)
+	if err != nil {
 		return CachedDir{}, false, nil
 	}
 	return dir, true, nil
 }
 
 func (t *Tree) putCachedDir(ctx context.Context, dir CachedDir) error {
-	raw, err := json.Marshal(dir)
+	raw, err := marshalCachedDir(dir)
 	if err != nil {
 		return err
 	}
